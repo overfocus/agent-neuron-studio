@@ -65,6 +65,8 @@ export class DesignView {
   private neuronSchema: Record<string, any> = {};
   private selected: string | null = null;
   private jsonMode: "tree" | "text" = readJsonMode();
+  /** The design's two panes: the fields, or the file as JSON. */
+  private pane: "fields" | "json" = "fields";
   private diagnostics: CheckBody | null = null;
   private changesEl: HTMLElement | null = null;
   private savedText = "";
@@ -188,19 +190,36 @@ export class DesignView {
     tag.className = "tag";
     tag.textContent = this.kind;
     head.append(title, tag);
+    // Two panes, chosen up here where the eye lands: the fields, or the file.
+    if (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs") {
+      const panes = document.createElement("div");
+      panes.className = "modes panes";
+      for (const pane of ["fields", "json"] as const) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = pane === "fields" ? "fields" : "json";
+        button.setAttribute("aria-pressed", String(this.pane === pane));
+        button.onclick = () => {
+          this.pane = pane;
+          this.render();
+        };
+        panes.append(button);
+      }
+      head.append(panes);
+    }
     this.form.append(head);
 
-    if (this.kind === "network" && this.networkDoc) this.renderNetwork();
+    if (this.pane === "json" && (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs")) {
+      this.form.append(this.jsonBlock());
+    } else if (this.kind === "network" && this.networkDoc) this.renderNetwork();
     else if (this.kind === "neuron" && this.body) this.renderNeuronFile();
     else if (this.kind === "inputs") this.renderInputs();
     else if (this.kind === "file") this.renderText();
-    else {
+    else if (this.kind !== "network" && this.kind !== "neuron") {
       const p = document.createElement("p");
       p.className = "bad";
       p.textContent = "This file is not JSON the studio can open as a form; its text is in the JSON view if you want it.";
     }
-
-    if (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs") this.form.append(this.jsonBlock());
     // Always there, so an edit can fill it without re-rendering the form
     // (a re-render would take the focus out of the field being typed in).
     this.changesEl = document.createElement("section");
@@ -557,7 +576,7 @@ export class DesignView {
     const head = document.createElement("div");
     head.className = "run-row";
     const h = document.createElement("h3");
-    h.textContent = "The file as JSON";
+    h.textContent = this.kind === "inputs" ? "The inputs, line by line" : "The file as JSON";
     const modes = document.createElement("div");
     modes.className = "modes";
     const modeNote = document.createElement("span");
@@ -674,13 +693,16 @@ export class DesignView {
    * scrolled to and flashed.
    */
   focusPath(path: JsonPath): void {
+    let redraw = this.pane !== "fields";
+    this.pane = "fields";
     if (this.kind === "network" && path[0] === "neurons" && typeof path[1] === "number") {
       const entry = neuronsOf(this.networkDoc ?? {})[path[1]];
       if (entry && entry.id !== this.selected) {
         this.selected = String(entry.id);
-        this.render();
+        redraw = true;
       }
     }
+    if (redraw) this.render();
     const candidates = [pathKey(path)];
     for (let i = path.length - 1; i > 0; i--) candidates.push(pathKey(path.slice(0, i)));
     for (const key of candidates) {

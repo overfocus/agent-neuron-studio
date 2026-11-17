@@ -133,6 +133,8 @@ function node(value: unknown, path: JsonPath, depth: number, opts: TreeOptions):
   const summary = document.createElement("span");
   summary.className = `jt-value jt-${type}`;
   summary.textContent = nodeSummary(value);
+  // A long string is cut in the row; the whole of it is one hover away.
+  if (type === "string") summary.title = String(value);
   const label = nodeLabel(value);
   if (label) {
     const badge = document.createElement("span");

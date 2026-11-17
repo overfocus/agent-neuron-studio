@@ -150,13 +150,7 @@ export class Tree {
       label.textContent = entry.name;
       label.title = entry.path;
       label.onclick = () => this.hooks.open(entry.path);
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "mini";
-      del.title = `delete ${entry.name}`;
-      del.textContent = "×";
-      del.onclick = () => void this.remove(entry.path);
-      row.append(icon, label, del);
+      row.append(icon, label);
       box.append(row);
     }
     return box;
@@ -179,16 +173,5 @@ export class Tree {
     }
   }
 
-  private async remove(path: string): Promise<void> {
-    if (!window.confirm(`Delete ${path}? The file goes; nothing keeps a copy.`)) return;
-    try {
-      await api.remove(path);
-      for (const key of [...this.cache.keys()]) this.cache.delete(key);
-      for (const root of this.roots) if (root.exists) await this.list(`${root.id}:`).catch(() => []);
-      this.render();
-      this.hooks.changed();
-    } catch (e) {
-      window.alert((e as Error).message);
-    }
-  }
+
 }

@@ -82,7 +82,6 @@ export const api = {
   file: (path: string) => call<FileBody>(`/api/file?path=${q(path)}`),
   write: (path: string, text: string, baseMtime?: number) => call<{ path: string; mtime: number }>("/api/file", send("PUT", { path, text, base_mtime: baseMtime })),
   create: (path: string, kind: string) => call<{ path: string; mtime: number; text: string }>("/api/file/new", send("POST", { path, kind })),
-  remove: (path: string) => call<{ removed: string }>("/api/file/delete", send("POST", { path })),
   check: (path: string, text?: string) => call<CheckBody>("/api/check", send("POST", { path, text })),
   describe: (path: string, text?: string) => call<{ isError: boolean; body: DescribeBody }>("/api/describe", send("POST", { path, text })),
   run: (path: string, inputs: string, timeout_ms?: number) => call<{ isError: boolean; body: { job_id?: string; error?: string } }>("/api/run", send("POST", { path, inputs, timeout_ms })),
