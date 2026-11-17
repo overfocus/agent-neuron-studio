@@ -20,6 +20,8 @@ export interface FormHooks {
   onStructure(): void;
   /** Keys the caller draws itself (the id, the kind). */
   skip?: Set<string>;
+  /** Where this object sits in the file, for `data-path` (the JSON tree jumps by it). */
+  pathPrefix?: (string | number)[];
 }
 
 export function renderFields(container: HTMLElement, specs: FieldSpec[], obj: Doc, at: NPath, hooks: FormHooks): void {
@@ -39,6 +41,7 @@ function row(spec: FieldSpec, obj: Doc, at: NPath, hooks: FormHooks): HTMLElemen
   const el = document.createElement("div");
   el.className = "field";
   el.dataset.key = spec.key;
+  el.dataset.path = [...(hooks.pathPrefix ?? []), spec.key].join(".");
   const head = document.createElement("div");
   head.className = "field-head";
   const name = document.createElement("span");
@@ -223,7 +226,10 @@ function control(spec: FieldSpec, obj: Doc, at: NPath, hooks: FormHooks): HTMLEl
       // which is the same object the document holds.
       const wrap = document.createElement("div");
       wrap.className = "nested";
-      renderFields(wrap, spec.fields ?? [], (value as Doc) ?? {}, [], hooks);
+      renderFields(wrap, spec.fields ?? [], (value as Doc) ?? {}, [], {
+        ...hooks,
+        pathPrefix: [...(hooks.pathPrefix ?? []), spec.key],
+      });
       return wrap;
     }
     default: {

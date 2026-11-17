@@ -20,6 +20,12 @@ in `bridge/`, and `neuron-engine run` for the runs that open a desk.
   path becomes a filesystem path: no `..`, no absolute paths, no dotfiles,
   no `.env`/`.git`/ssh material, no symlink out of a root. Keep it that way —
   and never print a file's contents into a commit, a test fixture or a log.
+- A form must not re-render on every keystroke (the focus goes with it):
+  change the document in place, fill the diff and the diagnostics separately,
+  and re-render only on a structural change (add, remove, kind).
+- The JSON panel opens as a tree (`src/jsontree.ts`); the text editor is
+  behind a switch. A tree row's `data-path` is the same path the form's rows
+  carry, which is what makes a click jump to the field.
 - Relative imports carry their extension (`.ts`).
 - Tests use made-up data, and write only inside a temporary directory.
 - This is a local tool: not deployed, no push to `main` without Kevin's

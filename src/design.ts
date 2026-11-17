@@ -36,6 +36,7 @@ import {
 } from "./ops.ts";
 import { renderFields } from "./form.ts";
 import { diffSummary, lineDiff, type DiffRow } from "./diff.ts";
+import { collapseAll, expandAll, jsonTree, pathKey, type JsonPath } from "./jsontree.ts";
 
 export interface DesignHooks {
   /** A value changed: the file is dirty, and the caller should check it soon. */
@@ -63,7 +64,7 @@ export class DesignView {
   private networkSchema: Record<string, any> = {};
   private neuronSchema: Record<string, any> = {};
   private selected: string | null = null;
-  private jsonOpen = false;
+  private jsonMode: "tree" | "text" = readJsonMode();
   private diagnostics: CheckBody | null = null;
   private changesEl: HTMLElement | null = null;
   private savedText = "";
@@ -133,7 +134,7 @@ export class DesignView {
     this.savedText = savedText ?? file.text;
     this.diagnostics = null;
     this.selected = null;
-    this.jsonOpen = false;
+
     this.networkDoc = null;
     this.body = null;
     this.inputs = "";
@@ -346,11 +347,19 @@ export class DesignView {
       this.hooks.changed();
       this.render();
     };
-    top.append(kindSel, idInput, copy, del);
+    const actions = document.createElement("span");
+    actions.className = "editor-actions";
+    actions.append(copy, del);
+    top.append(kindSel, idInput, actions);
     box.append(top);
 
+    // The kind's own key is drawn as a chip only when it is a flag (`source:
+    // true`, `human: true`); for a run, http, composed or neuron-file entry it
+    // is the command or the path, and it belongs in the form.
     const disc = spec.fields.find((f) => f.required && f.key !== "id");
-    if (disc) {
+    const skip = new Set(["id"]);
+    if (disc && disc.type === "boolean") {
+      skip.add(disc.key);
       const chip = document.createElement("p");
       chip.className = "muted small";
       chip.textContent = `${disc.key}: ${JSON.stringify(entry[disc.key])} — the kind's own key; another kind changes it.`;
@@ -360,7 +369,7 @@ export class DesignView {
     fields.className = "fields";
     // `entry` is the object the form edits, so the path into it starts at its root;
     // `at` is where it sits in the file, for the fields that depend on a sibling.
-    renderFields(fields, spec.fields, entry, [], { ...this.hooksFor(at), skip: new Set(["id", discriminator(this.kinds)]) });
+    renderFields(fields, spec.fields, entry, [], { ...this.hooksFor(at), skip, pathPrefix: ["neurons", index] });
     box.append(fields);
     return box;
   }
@@ -537,16 +546,77 @@ export class DesignView {
     this.form.append(area);
   }
 
+  /**
+   * The file as JSON: a tree by default, the text behind a switch. The tree
+   * is read-only and jumps to the field a value belongs to; the text is where
+   * a paste or a structural edit happens (Apply parses it, the form follows).
+   */
   private jsonBlock(): HTMLElement {
-    const details = document.createElement("details");
-    details.className = "json";
-    details.open = this.jsonOpen;
-    details.addEventListener("toggle", () => (this.jsonOpen = details.open));
-    const summary = document.createElement("summary");
-    summary.textContent = "the file itself (JSON)";
+    const section = document.createElement("section");
+    section.className = "block json";
+    const head = document.createElement("div");
+    head.className = "run-row";
+    const h = document.createElement("h3");
+    h.textContent = "The file as JSON";
+    const modes = document.createElement("div");
+    modes.className = "modes";
+    const modeNote = document.createElement("span");
+    modeNote.className = "muted small";
+    for (const mode of ["tree", "text"] as const) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = mode;
+      button.setAttribute("aria-pressed", String(this.jsonMode === mode));
+      button.onclick = () => {
+        this.jsonMode = mode;
+        try {
+          localStorage.setItem("studio.jsonmode", mode);
+        } catch {
+          /* a private window has no storage; the choice just does not stick */
+        }
+        this.render();
+      };
+      modes.append(button);
+    }
+    head.append(h, modes);
+    section.append(head);
+
+    if (this.jsonMode === "tree") {
+      const tools = document.createElement("div");
+      tools.className = "addbar";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = "expand all";
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "collapse all";
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.textContent = "copy";
+      tools.append(open, close, copy, modeNote);
+      section.append(tools);
+      const view = jsonTree(this.jsonValue(), {
+        onPath: (path) => this.focusPath(path),
+      });
+      open.onclick = () => expandAll(view);
+      close.onclick = () => collapseAll(view);
+      copy.onclick = () => {
+        void navigator.clipboard.writeText(this.text()).then(
+          () => (modeNote.textContent = " copied"),
+          () => (modeNote.textContent = " the browser refused the clipboard"),
+        );
+      };
+      section.append(view);
+      const hint = document.createElement("p");
+      hint.className = "muted small";
+      hint.textContent = "Click a value to put its field in front of you; switch to text to edit the whole file at once.";
+      section.append(hint);
+      return section;
+    }
+
     const area = document.createElement("textarea");
     area.className = "jsonbox";
-    area.rows = 14;
+    area.rows = 16;
     area.spellcheck = false;
     area.value = this.text();
     const apply = document.createElement("button");
@@ -555,10 +625,8 @@ export class DesignView {
     const note = document.createElement("span");
     note.className = "muted small";
     apply.onclick = () => {
-      if (this.kind === "inputs") {
-        this.inputs = area.value;
-        this.savedText = area.value === this.savedText ? this.savedText : this.savedText;
-      } else {
+      if (this.kind === "inputs") this.inputs = area.value;
+      else {
         const parsed = parseJson(area.value);
         if (!parsed.ok) {
           note.textContent = ` not JSON: ${parsed.error}`;
@@ -576,9 +644,57 @@ export class DesignView {
     const bar = document.createElement("div");
     bar.className = "addbar";
     bar.append(apply, note);
-    details.append(summary, area, bar);
-    return details;
+    section.append(area, bar);
+    return section;
   }
+
+  /** What the tree shows: the document as it stands, or the inputs line by line. */
+  private jsonValue(): unknown {
+    if (this.kind === "inputs") {
+      return this.inputs
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line, i) => {
+          try {
+            return JSON.parse(line) as unknown;
+          } catch {
+            return { line: i + 1, error: "not JSON", text: line };
+          }
+        });
+    }
+    if (this.kind === "network") return this.networkDoc ?? {};
+    if (this.kind === "neuron") return this.body ?? {};
+    return this.body ?? {};
+  }
+
+  /**
+   * A tree click's path, put in front of the person: the neuron it belongs to
+   * is selected first (its fields are the only ones drawn), then the row is
+   * scrolled to and flashed.
+   */
+  focusPath(path: JsonPath): void {
+    if (this.kind === "network" && path[0] === "neurons" && typeof path[1] === "number") {
+      const entry = neuronsOf(this.networkDoc ?? {})[path[1]];
+      if (entry && entry.id !== this.selected) {
+        this.selected = String(entry.id);
+        this.render();
+      }
+    }
+    const candidates = [pathKey(path)];
+    for (let i = path.length - 1; i > 0; i--) candidates.push(pathKey(path.slice(0, i)));
+    for (const key of candidates) {
+      const row = this.form.querySelector<HTMLElement>(`[data-path="${CSS.escape(key)}"]`);
+      if (!row) continue;
+      row.scrollIntoView({ block: "center", behavior: "smooth" });
+      row.classList.remove("flash");
+      void row.offsetWidth;
+      row.classList.add("flash");
+      window.setTimeout(() => row.classList.remove("flash"), 1600);
+      return;
+    }
+  }
+
 
   /** Fill the changes section in place; hidden while nothing is changed. */
   private refreshChanges(): void {
@@ -686,6 +802,15 @@ export class DesignView {
       list.append(li);
     }
     target.append(list);
+  }
+}
+
+/** The JSON view's last choice; the tree is the default. */
+function readJsonMode(): "tree" | "text" {
+  try {
+    return localStorage.getItem("studio.jsonmode") === "text" ? "text" : "tree";
+  } catch {
+    return "tree";
   }
 }
 

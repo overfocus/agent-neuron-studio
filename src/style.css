@@ -176,8 +176,8 @@ h2 { font-family: var(--pixel); font-weight: 500; font-size: 13px; text-transfor
 .neuron-row.chosen { border-color: rgba(57, 255, 0, 0.35); background: rgba(57, 255, 0, 0.06); }
 .neuron-row .snippet { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .neuron-editor { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 8px; background: rgba(255, 255, 255, 0.02); }
-.editor-top { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
-.editor-top .idinput { font-family: var(--mono); width: 18ch; }
+.editor-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.editor-top .idinput { font-family: var(--mono); width: 14ch; min-width: 8ch; }
 .links { display: flex; flex-direction: column; gap: 4px; }
 .link-row { display: flex; align-items: center; gap: 8px; }
 .arrow { color: var(--muted); }
@@ -298,3 +298,41 @@ pre.diff .diff-gap { color: var(--muted); font-style: italic; }
 .pair { display: flex; align-items: center; gap: 4px; }
 .pair input { flex: 1 1 auto; min-width: 0; }
 .with-edit .pair { width: 100%; }
+
+/* -- The JSON tree ------------------------------------------------------------- */
+.modes { display: flex; gap: 2px; margin-left: auto; }
+.modes button {
+  font-family: var(--pixel); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 2px 10px; border-radius: 4px; color: var(--muted); background: none;
+}
+.modes button[aria-pressed="true"] { color: #000; background: var(--accent); border-color: transparent; }
+.jt { font: 12.5px/1.6 var(--mono); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: rgba(255, 255, 255, 0.02); max-height: 46vh; overflow: auto; }
+.jt-node { position: relative; }
+.jt-row { display: flex; align-items: baseline; gap: 4px; padding: 1px 2px; border-radius: 4px; cursor: default; }
+.jt-row:hover { background: rgba(255, 255, 255, 0.05); }
+.jt-row.jt-leaf { cursor: pointer; }
+.jt-twisty {
+  background: none; border: 0; color: var(--muted); padding: 0 2px; width: 1.2em;
+  font-size: 10px; line-height: 1.4;
+}
+.jt-twisty:hover { color: var(--accent); }
+.jt-key { color: var(--text); }
+.jt-row[data-type="object"] > .jt-key, .jt-row[data-type="array"] > .jt-key { color: var(--cyan); }
+.jt-sep { color: var(--muted); margin-right: 2px; }
+.jt-value { color: var(--muted); }
+.jt-string { color: #ffd479; }
+.jt-number { color: var(--cyan); }
+.jt-boolean { color: var(--violet); }
+.jt-null { color: var(--muted); font-style: italic; }
+.jt-id { color: var(--accent); border: 1px solid rgba(57, 255, 0, 0.35); border-radius: 4px; padding: 0 4px; font-size: 11px; }
+.jt-id + .jt-value { color: var(--muted); }
+.jt-kids { margin-left: 14px; border-left: 1px solid rgba(255, 255, 255, 0.08); padding-left: 6px; }
+.jt-kids[hidden] { display: none; }
+
+.field.flash { animation: flash 1.6s ease-out; }
+@keyframes flash {
+  0% { box-shadow: 0 0 0 2px var(--accent); background: rgba(57, 255, 0, 0.12); }
+  100% { box-shadow: 0 0 0 0 transparent; background: transparent; }
+}
+
+.editor-actions { display: flex; gap: 6px; margin-left: auto; }

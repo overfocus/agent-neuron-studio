@@ -61,7 +61,10 @@ on disk since it was read.
 kind, every option that kind carries (`threshold`, `within`, `maxHops`,
 `timeout`, `maxInflight`, `env`, `cwd`, `cost`, `effect`, `each`, `may`,
 `retry`, `args`), the links, and the file itself as JSON in the other tab
-(Apply parses it and the form follows). A neuron can be duplicated: the same
+(a tree by default, expandable and collapsible, with the text behind a
+switch: Apply parses it and the form follows). Clicking a value in the tree
+puts its field in front of you — the neuron is selected and the row is
+scrolled to and flashed. A neuron can be duplicated: the same
 fields under a new id, with the links that feed it. A neuron file opens as its
 own kind's form; an inputs file as JSONL with each line checked. The right
 column draws what the engine describes, so a network is visible before any

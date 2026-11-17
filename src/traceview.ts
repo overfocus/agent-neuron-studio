@@ -1,6 +1,7 @@
 // The trace table: every event of the run, filterable, with the payload of
 // the row you pick. Double-click a row to put the playhead on it.
 import { api } from "./api.ts";
+import { jsonTree } from "./jsontree.ts";
 import { describeEvent, eventTarget, previewPayload } from "./stage.ts";
 import type { TraceEvent } from "./types.ts";
 
@@ -108,9 +109,14 @@ export class TraceView {
     d.replaceChildren();
     const h = document.createElement("h3");
     h.textContent = `${ev.t} ms · ${ev.type} · ${eventTarget(ev)}`;
+    d.append(h, jsonTree(ev, { expandDepth: 2 }));
+    const raw = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "raw JSON";
     const pre = document.createElement("pre");
     pre.textContent = JSON.stringify(ev, null, 2);
-    d.append(h, pre);
+    raw.append(summary, pre);
+    d.append(raw);
     const seek = document.createElement("button");
     seek.type = "button";
     seek.textContent = `put the playhead at ${ev.t} ms`;
