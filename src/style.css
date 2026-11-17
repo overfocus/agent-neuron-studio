@@ -372,3 +372,16 @@ pre.diff .diff-gap { color: var(--muted); font-style: italic; }
   position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 24px;
   text-align: center; color: var(--muted); font-size: 13px; pointer-events: none;
 }
+
+/* -- A program, read ---------------------------------------------------------- */
+pre.code-view {
+  margin: 8px 0 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02); font: 12.5px/1.6 var(--mono); overflow: auto; max-height: 62vh;
+  tab-size: 2;
+}
+pre.code-view code { white-space: pre; }
+.tok-comment { color: #6b7280; font-style: italic; }
+.tok-string { color: #ffd479; }
+.tok-number { color: var(--cyan); }
+.tok-keyword { color: var(--violet); }
+.tok-variable { color: #7dffb0; }

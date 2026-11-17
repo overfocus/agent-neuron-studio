@@ -1,18 +1,23 @@
 // Which panes a file gets, and which one it opens on.
 //
-// The fields are only for what the studio has a schema for; the JSON tree is
-// for any file that is JSON, a network or not; the raw text is always a
-// second way in for a JSON file. A note has its own three moods inside its
-// page, and a bare text file is a text box.
-export type Pane = "fields" | "json" | "text";
+// The fields are only for what the studio has a schema for; JSON is for any
+// file that is JSON — a network or not, and a .jsonl opens on its tree like
+// any other, with its line editor beside it; code is for the programs a
+// neuron file or a job's script is written in; the raw text is the way in to
+// edit any of them. A note has its own three moods inside its page.
+export type Pane = "fields" | "json" | "lines" | "code" | "text";
+
+const PROGRAM = /\.(mjs|cjs|js|ts|mts|cts|sh|bash|zsh|py)$/i;
 
 export function panesFor(kind: string, rel: string): Pane[] {
-  if (kind === "network" || kind === "neuron" || kind === "inputs") return ["fields", "json"];
+  if (kind === "network" || kind === "neuron") return ["fields", "json"];
+  if (kind === "inputs") return ["json", "lines"];
   if (/\.json$/i.test(rel)) return ["json", "text"];
+  if (PROGRAM.test(rel)) return ["code", "text"];
   return [];
 }
 
-/** The pane a file opens on: the fields when there are fields, else the tree. */
+/** The pane a file opens on: its first. A `.jsonl` opens as JSON, not as lines. */
 export function defaultPane(kind: string, rel: string): Pane {
   return panesFor(kind, rel)[0] ?? "fields";
 }

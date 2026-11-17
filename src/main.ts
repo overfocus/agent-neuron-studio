@@ -166,7 +166,8 @@ async function open(path: string): Promise<void> {
     else {
       stage.clear();
       stageNote.hidden = false;
-      stageNote.textContent = notes[design.kind] ?? notes.file;
+      const program = /\.(mjs|cjs|js|ts|sh|bash|zsh|py)$/i.test(path);
+      stageNote.textContent = program ? "A program has no shape to draw; a run lights it up." : notes[design.kind] ?? notes.file;
     }
     markDirty();
     schedule(true);
@@ -181,7 +182,7 @@ function markDirty(): void {
   dirtyChip.hidden = !dirty;
   saveBtn.disabled = !design.path || !dirty;
   // The engine has a check for a network tree, not for a note or a program.
-  checkBtn.disabled = !design.path || !["network", "neuron", "inputs"].includes(design.kind);
+  checkBtn.disabled = !design.path || !["network", "neuron"].includes(design.kind);
   checkBtn.title = checkBtn.disabled ? "the engine checks network files and their neurons, not this" : "ask the engine to check the file (⌘↵)";
   if (design.path) filepath.textContent = `${design.path}${dirty ? " •" : ""}`;
 }
@@ -227,14 +228,15 @@ async function refresh(preview: boolean): Promise<void> {
       const warnings = check.warnings?.length ?? 0;
       status(errors ? `${errors} error${errors === 1 ? "" : "s"} — the engine refuses this file` : warnings ? `${warnings} warning${warnings === 1 ? "" : "s"}` : "checked: the engine accepts it", errors > 0);
       run.setNetwork(path);
-    } else if (design.kind === "neuron" || design.kind === "inputs") {
+    } else if (design.kind === "neuron") {
       const check = await api.check(path, text);
       design.showDiagnostics(check);
       described = null;
       const errors = check.errors?.length ?? 0;
       status(errors ? `${errors} error${errors === 1 ? "" : "s"} in this file's tree` : "checked: the engine accepts it", errors > 0);
     } else {
-      // A note, or a program's own text: the engine has no check for it.
+      // A note, a program or an inputs list: the engine has no check for it
+      // (an inputs file is only ever judged by the run that carries it).
       described = null;
       design.showDiagnostics(null);
       status(design.dirty ? "edited (unsaved)" : "ready");

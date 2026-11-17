@@ -39,6 +39,7 @@ import { diffSummary, lineDiff, type DiffRow } from "./diff.ts";
 import { collapseAll, expandAll, jsonTree, pathKey, type JsonPath } from "./jsontree.ts";
 import { renderMarkdown } from "./markdown.ts";
 import { defaultPane, panesFor, settlePane, type Pane } from "./panes.ts";
+import { highlight, langOf } from "./code.ts";
 
 export interface DesignHooks {
   /** A value changed: the file is dirty, and the caller should check it soon. */
@@ -184,7 +185,7 @@ export class DesignView {
     if (!this.file) {
       const empty = document.createElement("p");
       empty.className = "muted";
-      empty.textContent = "Pick a network or a neuron file on the left, or make one with the + beside a folder.";
+      empty.textContent = "Pick a file on the left: a network, a neuron file, a note, a program, an inputs list or a .json.";
       this.form.append(empty);
       return;
     }
@@ -221,6 +222,8 @@ export class DesignView {
 
     if (pane === "json" && panes.length) this.form.append(this.jsonBlock());
     else if (pane === "text" && panes.length) this.renderText();
+    else if (pane === "code" && panes.length) this.renderCode();
+    else if (pane === "lines" && panes.length) this.renderInputs();
     else if (this.kind === "network" && this.networkDoc) this.renderNetwork();
     else if (this.kind === "neuron" && this.body) this.renderNeuronFile();
     else if (this.kind === "inputs") this.renderInputs();
@@ -240,7 +243,7 @@ export class DesignView {
 
     // A note or a program has no network to check: the panel says nothing
     // rather than reporting the engine's "not a network file".
-    if (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs") {
+    if (this.kind === "network" || this.kind === "neuron") {
       const diags = document.createElement("section");
       diags.className = "diagnostics";
       this.form.append(diags);
@@ -627,6 +630,33 @@ export class DesignView {
     hint.textContent =
       "A small Markdown: headings, lists and task boxes, fenced code, quotes, rules, tables, and code/bold/italic/links. HTML in the note is shown as text, never run.";
     section.append(hint);
+    this.form.append(section);
+  }
+
+  /** A program, read: the studio's highlighter, with the raw text beside it. */
+  private renderCode(): void {
+    const rel = this.file?.rel ?? "";
+    const lang = langOf(rel);
+    const text = this.text();
+    const section = document.createElement("section");
+    section.className = "block";
+    const head = document.createElement("div");
+    head.className = "run-row";
+    const h = document.createElement("h3");
+    h.textContent = lang === "plain" ? "The program" : `The program (${lang === "js" ? "JavaScript" : lang === "sh" ? "shell" : "Python"})`;
+    const count = document.createElement("span");
+    count.className = "muted small";
+    count.textContent = `${text.split("\n").length} lines`;
+    head.append(h, count);
+    const pre = document.createElement("pre");
+    pre.className = "code-view";
+    const code = document.createElement("code");
+    code.innerHTML = highlight(text, lang);
+    pre.append(code);
+    const hint = document.createElement("p");
+    hint.className = "muted small";
+    hint.textContent = "Read-only: a program is edited in the text tab, where the caret can be trusted.";
+    section.append(head, pre, hint);
     this.form.append(section);
   }
 
