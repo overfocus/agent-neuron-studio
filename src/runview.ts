@@ -92,17 +92,25 @@ export class RunView {
     this.state(human ? "this network needs a person: run it on the command line" : "ready");
   }
 
-  /** Fill the inputs from the `.inputs.jsonl` beside the network, when there is one. */
+  /**
+   * Fill the inputs from the list beside the network: `<name>.inputs.jsonl`
+   * (agent-neuron's examples) or `inputs.jsonl` (a job folder's own name).
+   */
   async loadSiblingInputs(): Promise<void> {
     if (!this.network) return;
-    const sibling = this.network.path.replace(/\.network\.json$/, ".inputs.jsonl");
-    try {
-      const file = await api.file(sibling);
-      this.els.inputs.value = file.text;
-      this.els.inputsNote.textContent = `from ${file.rel}`;
-    } catch {
-      this.els.inputsNote.textContent = "no inputs file beside this network";
+    const dir = this.network.path.split("/").slice(0, -1).join("/");
+    const base = (this.network.path.split("/").pop() ?? "").replace(/\.network\.json$/, "");
+    for (const candidate of [`${dir}/${base}.inputs.jsonl`, `${dir}/inputs.jsonl`]) {
+      try {
+        const file = await api.file(candidate);
+        this.els.inputs.value = file.text;
+        this.els.inputsNote.textContent = `from ${file.rel} — ${file.text.split("\n").filter((l) => l.trim()).length} line(s)`;
+        return;
+      } catch {
+        /* try the next name */
+      }
     }
+    this.els.inputsNote.textContent = "no inputs file beside this network";
   }
 
   async start(mode: "mcp" | "cli"): Promise<void> {
@@ -204,6 +212,10 @@ export class RunView {
         trace_path?: string;
       };
       const all = done.trace_events ?? this.events;
+      // A run may end between two state reports: the trace carries the events
+      // the log has not seen.
+      for (const ev of all.slice(this.logged)) this.line(`${ev.t} ms  ${describeEvent(ev)}`);
+      this.logged = all.length;
       this.events = all;
       this.els.stop.disabled = true;
       this.cliRun = null;
