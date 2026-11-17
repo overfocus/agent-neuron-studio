@@ -37,6 +37,7 @@ import {
 import { renderFields } from "./form.ts";
 import { diffSummary, lineDiff, type DiffRow } from "./diff.ts";
 import { collapseAll, expandAll, jsonTree, pathKey, type JsonPath } from "./jsontree.ts";
+import { renderMarkdown } from "./markdown.ts";
 
 export interface DesignHooks {
   /** A value changed: the file is dirty, and the caller should check it soon. */
@@ -67,6 +68,8 @@ export class DesignView {
   private jsonMode: "tree" | "text" = readJsonMode();
   /** The design's two panes: the fields, or the file as JSON. */
   private pane: "fields" | "json" = "fields";
+  /** A note's three moods: the rendered page, the two side by side, the marks. */
+  private mdMode: "preview" | "both" | "markdown" = "preview";
   private diagnostics: CheckBody | null = null;
   private changesEl: HTMLElement | null = null;
   private savedText = "";
@@ -110,8 +113,10 @@ export class DesignView {
     if (this.kind === "inputs") return this.inputs;
     if (this.kind === "network" && this.networkDoc) return canonical(this.networkDoc, this.networkSchema, this.kinds);
     if (this.kind === "neuron" && this.body) return canonical(this.body, this.neuronSchema, this.fileKinds);
-    if (this.kind === "file") return this.body?.text as string ?? "";
-    return this.file.text;
+    // A note, or a program's own text: the buffer is the file. (A kind that
+    // fell through to `file.text` would save the text it was opened with, and
+    // the diff would compare that with itself.)
+    return (this.body?.text as string | undefined) ?? this.file.text;
   }
 
   /** The network this file declares, when it declares one. */
@@ -214,6 +219,7 @@ export class DesignView {
     } else if (this.kind === "network" && this.networkDoc) this.renderNetwork();
     else if (this.kind === "neuron" && this.body) this.renderNeuronFile();
     else if (this.kind === "inputs") this.renderInputs();
+    else if (this.kind === "doc") this.renderDoc();
     else if (this.kind === "file") this.renderText();
     else if (this.kind !== "network" && this.kind !== "neuron") {
       const p = document.createElement("p");
@@ -227,10 +233,14 @@ export class DesignView {
     this.form.append(this.changesEl);
     this.refreshChanges();
 
-    const diags = document.createElement("section");
-    diags.className = "diagnostics";
-    this.form.append(diags);
-    this.fillDiagnostics(diags);
+    // A note or a program has no network to check: the panel says nothing
+    // rather than reporting the engine's "not a network file".
+    if (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs") {
+      const diags = document.createElement("section");
+      diags.className = "diagnostics";
+      this.form.append(diags);
+      this.fillDiagnostics(diags);
+    }
   }
 
   private renderNetwork(): void {
@@ -550,6 +560,69 @@ export class DesignView {
       list.append(li);
     }
     return list;
+  }
+
+  /**
+   * A note: the rendered page, the marks, or both at once. The preview reads
+   * the buffer, not the file on disk, so it follows an unsaved edit as it is
+   * typed — in `both`, the text and the page sit together.
+   */
+  private renderDoc(): void {
+    const text = () => (this.body?.text as string) ?? "";
+    const section = document.createElement("section");
+    section.className = "block doc";
+    const head = document.createElement("div");
+    head.className = "run-row";
+    const h = document.createElement("h3");
+    h.textContent = "The note";
+    const modes = document.createElement("div");
+    modes.className = "modes";
+    for (const mode of ["preview", "both", "markdown"] as const) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = mode;
+      button.title = mode === "markdown" ? "the raw Markdown" : mode === "both" ? "the page and the marks, together" : "the rendered page";
+      button.setAttribute("aria-pressed", String(this.mdMode === mode));
+      button.onclick = () => {
+        this.mdMode = mode;
+        this.render();
+      };
+      modes.append(button);
+    }
+    head.append(h, modes);
+    section.append(head);
+
+    const page = document.createElement("div");
+    page.className = "markdown";
+    const paint = () => (page.innerHTML = renderMarkdown(text()));
+    paint();
+
+    const area = document.createElement("textarea");
+    area.className = "textbox";
+    area.rows = 20;
+    area.spellcheck = false;
+    area.value = text();
+    area.oninput = () => {
+      this.body = { text: area.value };
+      if (this.mdMode === "both") paint();
+      this.hooks.changed();
+    };
+
+    if (this.mdMode === "preview") section.append(page);
+    else if (this.mdMode === "markdown") section.append(area);
+    else {
+      const split = document.createElement("div");
+      split.className = "md-split";
+      split.append(area, page);
+      section.append(split);
+    }
+
+    const hint = document.createElement("p");
+    hint.className = "muted small";
+    hint.textContent =
+      "A small Markdown: headings, lists and task boxes, fenced code, quotes, rules, tables, and code/bold/italic/links. HTML in the note is shown as text, never run.";
+    section.append(hint);
+    this.form.append(section);
   }
 
   private renderText(): void {

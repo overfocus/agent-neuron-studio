@@ -94,6 +94,12 @@ the engine has no cancel). Where the trace lands differs by route: the MCP
 route keeps it in the engine's own temp directory, the command-line route
 under `<root>/.studio/runs/` beside the network it ran.
 
+A `.md` opens as its rendered page, with *both* (the marks above, the page
+below, following each other as you type) and *markdown* (the raw buffer) one
+click away. The subset is deliberate — headings, lists with task boxes,
+fenced code, quotes, rules, tables and the inline four — and HTML in a note is
+shown as text, never run.
+
 **Trace.** Every event of the run, filterable, with the payload of the row
 you pick; *Replay* draws the trace on the scrubber, and a double-click puts
 the playhead on a row. A trace file can be loaded by path.

@@ -26,6 +26,13 @@ in `bridge/`, and `neuron-engine run` for the runs that open a desk.
 - The JSON panel opens as a tree (`src/jsontree.ts`); the text editor is
   behind a switch. A tree row's `data-path` is the same path the form's rows
   carry, which is what makes a click jump to the field.
+- A note (`.md`) is rendered by the studio's own small Markdown
+  (`src/markdown.ts`): escape first, then tags; a link or image is only one
+  when its scheme is http(s), mailto or none (a relative path). Never add a
+  renderer that runs a note's HTML.
+- Every text kind's buffer is what Save writes: `DesignView.text()` must read
+  the buffer for a note or a program, not the text the file was opened with
+  (that bug made the diff read 0/0 and Save write the old file).
 - Relative imports carry their extension (`.ts`).
 - Tests use made-up data, and write only inside a temporary directory.
 - This is a local tool: not deployed, no push to `main` without Kevin's

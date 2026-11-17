@@ -168,6 +168,9 @@ function markDirty(): void {
   const dirty = design.dirty;
   dirtyChip.hidden = !dirty;
   saveBtn.disabled = !design.path || !dirty;
+  // The engine has a check for a network tree, not for a note or a program.
+  checkBtn.disabled = !design.path || !["network", "neuron", "inputs"].includes(design.kind);
+  checkBtn.title = checkBtn.disabled ? "the engine checks network files and their neurons, not this" : "ask the engine to check the file (⌘↵)";
   if (design.path) filepath.textContent = `${design.path}${dirty ? " •" : ""}`;
 }
 
@@ -212,12 +215,17 @@ async function refresh(preview: boolean): Promise<void> {
       const warnings = check.warnings?.length ?? 0;
       status(errors ? `${errors} error${errors === 1 ? "" : "s"} — the engine refuses this file` : warnings ? `${warnings} warning${warnings === 1 ? "" : "s"}` : "checked: the engine accepts it", errors > 0);
       run.setNetwork(path);
-    } else {
+    } else if (design.kind === "neuron" || design.kind === "inputs") {
       const check = await api.check(path, text);
       design.showDiagnostics(check);
       described = null;
       const errors = check.errors?.length ?? 0;
       status(errors ? `${errors} error${errors === 1 ? "" : "s"} in this file's tree` : "checked: the engine accepts it", errors > 0);
+    } else {
+      // A note, or a program's own text: the engine has no check for it.
+      described = null;
+      design.showDiagnostics(null);
+      status(design.dirty ? "edited (unsaved)" : "ready");
     }
   } catch (e) {
     design.showDiagnostics({ ok: false, error: (e as Error).message });
