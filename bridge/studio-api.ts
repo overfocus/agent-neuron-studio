@@ -1,0 +1,682 @@
+// The studio's bridge: one `neuron-engine mcp` child plus a few filesystem
+// endpoints, behind the page.
+//
+// The engine stays the authority on what a file means. The bridge reads and
+// writes text, and asks the engine to judge every file it touches
+// (`check_network` for a network tree, a one-neuron probe network for a
+// neuron file), to describe it, to run it and to hand back the trace. The
+// only thing the bridge knows by itself is where a root begins.
+//
+//   GET  /api/workspace            the roots, and the engine's version
+//   GET  /api/schema               the two closed schemas, as the engine serves them
+//   GET  /api/tree?path=root:rel   one directory
+//   GET  /api/file?path=root:rel   a file's text and mtime
+//   PUT  /api/file                 {path, text, base_mtime?} write, refusing a stale base
+//   POST /api/file/new             {path, kind} a starter file
+//   POST /api/file/delete          {path}
+//   POST /api/check                {path, text?} -> {ok, errors, warnings}
+//   POST /api/describe             {path, text?} -> describe_network's body
+//   POST /api/run                  {path, inputs, timeout_ms?} -> {job_id} (start_run, keep_trace)
+//   GET  /api/jobs/:id/stream      SSE: state…, then done with the trace's events
+//   POST /api/cli-run              {path, inputs, …} -> {run_id}: a real `neuron-engine run`
+//   GET  /api/cli-runs/:id/stream  SSE: log, desk, events…, then done
+//   POST /api/cli-runs/:id/kill
+//   GET  /api/trace?path=root:rel  read_trace
+//
+// A network with `human` neurons is refused by the engine's MCP surface (the
+// desk belongs to the person, not to a tool call), so the studio starts those
+// on the engine's command line and shows the desk's own page in the page.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { randomBytes } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { mkdir, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import path from "node:path";
+import { McpClient, type Notification } from "./mcp-client.ts";
+import { editable, PathError, READ_CAP, resolveInRoot, rootsFrom, rootsInfo, sizeOf, type Root } from "./paths.ts";
+
+export interface StudioOptions {
+  /** The agent-neuron checkout: the MCP server's working directory. */
+  engineRoot: string;
+  /** The `neuron-engine` binary. */
+  engine: string;
+  /** Override the workspace roots (tests, STUDIO_ROOTS). */
+  roots?: Root[];
+  /** The directory roots are resolved against. */
+  cwd?: string;
+}
+
+interface Diagnostic {
+  file: string | null;
+  line: number | null;
+  col: number | null;
+  message: string;
+}
+
+interface CheckBody {
+  ok: boolean;
+  errors?: Diagnostic[];
+  warnings?: Diagnostic[];
+  error?: string;
+}
+
+/** One `neuron-engine run` the studio started, for the human-network path. */
+interface CliRun {
+  id: string;
+  child: ChildProcess;
+  dir: string;
+  streamPath: string;
+  tracePath: string;
+  resultPath: string;
+  desk?: string;
+  people: unknown[];
+  lines: string[];
+  events: unknown[];
+  read: number;
+  ended: boolean;
+  code: number | null;
+}
+
+export function createStudio(opts: StudioOptions) {
+  const engineRoot = path.resolve(opts.engineRoot);
+  const roots = opts.roots ?? rootsFrom(process.env, opts.cwd ?? process.cwd());
+  let client: Promise<McpClient> | undefined;
+  let startedFrom = 0;
+  let streaming = 0;
+  const runs = new Map<string, CliRun>();
+  let version: { path: string; text: string; commit: string | null } | undefined;
+
+  const builtAt = () => {
+    try {
+      return statSync(opts.engine).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+
+  // A rebuilt engine must not be shadowed by a child started from the old
+  // binary: the child is replaced at its next use, unless a run is streaming.
+  function mcp(): Promise<McpClient> {
+    if (client && streaming === 0 && builtAt() !== startedFrom) {
+      const old = client;
+      client = undefined;
+      void old.then((c) => c.close()).catch(() => {});
+      process.stderr.write("[studio] the engine binary changed: starting a fresh neuron-engine mcp\n");
+    }
+    if (!client) {
+      startedFrom = builtAt();
+      const starting: Promise<McpClient> = McpClient.start({ command: opts.engine, cwd: engineRoot }).then((c) => {
+        c.on("log", (l: string) => process.stderr.write(`[neuron-engine] ${l}`));
+        c.on("exit", () => {
+          if (client === starting) client = undefined;
+        });
+        return c;
+      });
+      starting.catch(() => {
+        if (client === starting) client = undefined;
+      });
+      client = starting;
+    }
+    return client;
+  }
+
+  function engineVersion() {
+    if (version) return version;
+    const out = spawnSync(opts.engine, ["--version"], { encoding: "utf8" });
+    const text = (out.stdout ?? "").trim() || (out.stderr ?? "").trim();
+    const words = out.status === 0 ? text.split(" ") : [];
+    const commit = words.length === 3 && words[0] === "neuron-engine" ? words[2] : null;
+    version = { path: opts.engine, text, commit };
+    return version;
+  }
+
+  // -- Files --------------------------------------------------------------
+
+  async function tree(ref: string) {
+    const { root, abs, rel } = resolveInRoot(roots, ref);
+    const entries = await readdir(abs, { withFileTypes: true }).catch((e) => {
+      throw new HttpError(400, `${ref}: ${(e as NodeJS.ErrnoException).code === "ENOENT" ? "no such directory" : (e as Error).message}`);
+    });
+    const out = entries
+      .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules" && e.name !== "target")
+      .map((e) => ({
+        name: e.name,
+        path: `${root.id}:${rel ? `${rel}/` : ""}${e.name}`,
+        kind: e.isDirectory() ? "dir" : (classify(e.name) as string),
+        size: e.isDirectory() ? null : sizeOf(path.join(abs, e.name)),
+      }))
+      .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1));
+    return { path: ref, root: root.id, rel, entries: out };
+  }
+
+  async function file(ref: string) {
+    const { abs, rel, root } = resolveInRoot(roots, ref);
+    const st = statSync(abs, { throwIfNoEntry: false });
+    if (!st || !st.isFile()) throw new HttpError(404, `${ref}: no such file`);
+    if (st.size > READ_CAP) throw new HttpError(413, `${ref}: ${st.size} bytes is over the ${READ_CAP} the studio reads`);
+    if (!editable(abs)) throw new HttpError(415, `${ref}: not a text file`);
+    const text = await readFile(abs, "utf8");
+    return { path: ref, root: root.id, rel, text, mtime: st.mtimeMs, size: st.size, kind: classify(path.basename(abs)) };
+  }
+
+  async function write(ref: unknown, text: unknown, baseMtime: unknown) {
+    if (typeof text !== "string") throw new HttpError(400, "a write needs the file's text");
+    const { abs, rel, root } = resolveInRoot(roots, String(ref));
+    if (!editable(abs)) throw new HttpError(415, `${rel}: not a text file`);
+    const st = statSync(abs, { throwIfNoEntry: false });
+    if (st && typeof baseMtime === "number" && Math.abs(st.mtimeMs - baseMtime) > 1) {
+      const now = await readFile(abs, "utf8");
+      const error = new HttpError(409, `${rel} changed on disk since it was read; nothing was written`);
+      (error as HttpError & { current?: unknown }).current = { text: now, mtime: st.mtimeMs };
+      throw error;
+    }
+    await writeFile(abs, text, "utf8");
+    const after = statSync(abs);
+    return { path: `${root.id}:${rel}`, mtime: after.mtimeMs, size: after.size };
+  }
+
+  async function create(body: Record<string, unknown>) {
+    const ref = String(body.path ?? "");
+    const kind = String(body.kind ?? "");
+    const { abs, rel, root } = resolveInRoot(roots, ref);
+    if (existsSync(abs)) throw new HttpError(409, `${rel} is already there`);
+    const text = template(kind, path.basename(abs));
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, text, "utf8");
+    return { path: `${root.id}:${rel}`, mtime: statSync(abs).mtimeMs, text };
+  }
+
+  async function remove(ref: unknown) {
+    const { abs, rel } = resolveInRoot(roots, String(ref));
+    if (!existsSync(abs)) throw new HttpError(404, `${rel}: no such file`);
+    const st = statSync(abs);
+    if (st.isDirectory()) throw new HttpError(400, `${rel}: a directory is not deleted here`);
+    await unlink(abs);
+    return { removed: rel };
+  }
+
+  // -- The engine's judgement ---------------------------------------------
+
+  /**
+   * A scratch file in the same directory as the file being checked, so a
+   * relative path inside it (a composed network, a neuron's own file) still
+   * resolves the way the real file's would.
+   */
+  async function scratch(dir: string, suffix: string, text: string) {
+    const p = path.join(dir, `.studio-check-${randomBytes(4).toString("hex")}${suffix}`);
+    await writeFile(p, text, "utf8");
+    return p;
+  }
+
+  async function check(body: Record<string, unknown>): Promise<CheckBody> {
+    const ref = String(body.path ?? "");
+    const text = typeof body.text === "string" ? body.text : undefined;
+    const { abs, rel, root } = resolveInRoot(roots, ref);
+    const isNeuron = /\.neuron\.json$/.test(abs);
+    const real = existsSync(abs) ? abs : undefined;
+    if (text === undefined && !real) throw new HttpError(404, `${rel}: no such file`);
+
+    const dir = path.dirname(abs);
+    const cleanups: string[] = [];
+    let probe = abs;
+    /** A diagnostic's file, named from the checked file's own directory. */
+    const nameOf = (diags: Diagnostic[] | undefined): Diagnostic[] =>
+      (diags ?? []).map((d) => {
+        if (!d.file) return d;
+        const f = path.resolve(dir, d.file);
+        if (f === probe) return { ...d, file: path.basename(abs) };
+        if (f.startsWith(dir + path.sep)) return { ...d, file: path.relative(dir, f) };
+        return d;
+      });
+    try {
+      if (isNeuron) {
+        // A neuron file is judged through a one-neuron network that names it
+        // (SPEC 2.10): the schema alone cannot say what `check` says.
+        let neuronFile = real;
+        if (text !== undefined) {
+          neuronFile = await scratch(dir, ".neuron.json", text);
+          cleanups.push(neuronFile);
+        }
+        const name = path.basename(neuronFile!);
+        probe = await scratch(
+          dir,
+          ".network.json",
+          JSON.stringify({ version: 0, name: "studio-check", neurons: [{ id: "probe", neuron: name }], links: [] }, null, 2) + "\n",
+        );
+        cleanups.push(probe);
+      } else if (text !== undefined) {
+        probe = await scratch(dir, ".network.json", text);
+        cleanups.push(probe);
+      } else {
+        probe = real!;
+      }
+      const c = await mcp();
+      const r = await c.callTool<CheckBody>("check_network", { file: probe });
+      const body = r.body ?? ({ ok: false, errors: [{ file: null, line: null, col: null, message: "no answer" }] } as CheckBody);
+      return {
+        ok: body.ok === true,
+        errors: nameOf(body.errors),
+        warnings: nameOf(body.warnings),
+        error: body.error,
+      };
+    } finally {
+      for (const p of cleanups) await unlink(p).catch(() => {});
+    }
+  }
+
+  async function describe(body: Record<string, unknown>) {
+    const ref = String(body.path ?? "");
+    const text = typeof body.text === "string" ? body.text : undefined;
+    const { abs, rel } = resolveInRoot(roots, ref);
+    if (text === undefined) {
+      const c = await mcp();
+      return await c.callTool("describe_network", { file: abs });
+    }
+    // An unsaved tree: describe exactly what `check` above would see.
+    const dir = path.dirname(abs);
+    const probe = await scratch(dir, ".network.json", text);
+    try {
+      const c = await mcp();
+      // Awaited, never returned from the try: the finally below deletes the
+      // scratch file, and it must outlive the engine's read of it.
+      return await c.callTool("describe_network", { file: probe });
+    } finally {
+      await unlink(probe).catch(() => {});
+    }
+  }
+
+  function parseInputs(input: unknown): unknown[] {
+    if (Array.isArray(input)) return input;
+    if (typeof input !== "string") throw new HttpError(400, "inputs are the producer's JSONL, one object per line");
+    return input
+      .split("\n")
+      .map((line, i) => ({ line: line.trim(), i }))
+      .filter((l) => l.line)
+      .map((l) => {
+        try {
+          return JSON.parse(l.line);
+        } catch {
+          throw new HttpError(400, `inputs line ${l.i + 1} is not JSON`);
+        }
+      });
+  }
+
+  async function run(body: Record<string, unknown>) {
+    const { abs } = resolveInRoot(roots, String(body.path ?? ""));
+    const inputs = parseInputs(body.inputs);
+    if (!inputs.length) throw new HttpError(400, "a run needs at least one input");
+    const timeout = typeof body.timeout_ms === "number" ? body.timeout_ms : 60000;
+    const c = await mcp();
+    return c.callTool("start_run", { file: abs, inputs, keep_trace: true, timeout_ms: timeout });
+  }
+
+  // -- The command-line run (human neurons, grants, peers) -----------------
+
+  async function cliRun(body: Record<string, unknown>) {
+    const { abs, root } = resolveInRoot(roots, String(body.path ?? ""));
+    const inputs = parseInputs(body.inputs);
+    if (!inputs.length) throw new HttpError(400, "a run needs at least one input");
+    const id = randomBytes(6).toString("hex");
+    const scratchDir = path.join(root.dir, ".studio");
+    const runDir = path.join(scratchDir, "runs");
+    await mkdir(runDir, { recursive: true });
+    const inputsPath = path.join(runDir, `${id}.inputs.jsonl`);
+    const streamPath = path.join(runDir, `${id}.stream.jsonl`);
+    const tracePath = path.join(runDir, `${id}.trace.jsonl`);
+    const resultPath = path.join(runDir, `${id}.result.json`);
+    await writeFile(inputsPath, inputs.map((i) => JSON.stringify(i)).join("\n") + "\n", "utf8");
+
+    const args = ["run", abs, "--inputs", inputsPath, "--stream", streamPath, "--trace", tracePath, "--result", resultPath];
+    for (const flag of ["grants", "peers", "confine"] as const) {
+      const value = body[flag];
+      if (typeof value === "string" && value) args.push(`--${flag}`, resolveInRoot(roots, value).abs);
+    }
+    for (const flag of ["at_once", "ping"] as const) {
+      const value = body[flag];
+      if (typeof value === "number" || (typeof value === "string" && value)) args.push(`--${flag.replace("_", "-")}`, String(value));
+    }
+    const child = spawn(opts.engine, args, { cwd: root.dir, stdio: ["ignore", "pipe", "pipe"] });
+    const run: CliRun = {
+      id,
+      child,
+      dir: root.dir,
+      streamPath,
+      tracePath,
+      resultPath,
+      people: [],
+      lines: [],
+      events: [],
+      read: 0,
+      ended: false,
+      code: null,
+    };
+    const note = (line: string) => {
+      run.lines.push(line);
+      if (run.lines.length > 500) run.lines.shift();
+      const desk = line.match(/^desk: (http:\/\/\S+)/);
+      if (desk) run.desk = desk[1];
+      const person = line.match(/^desk person: (\{.*\})$/);
+      if (person) {
+        try {
+          run.people.push(JSON.parse(person[1]));
+        } catch {
+          /* a line that is not the record */
+        }
+      }
+    };
+    const byLine = (chunk: Buffer) => {
+      for (const line of chunk.toString("utf8").split("\n")) if (line.trim()) note(line);
+    };
+    child.stderr.on("data", byLine);
+    child.stdout.on("data", byLine);
+    child.on("exit", (code) => {
+      run.ended = true;
+      run.code = code;
+    });
+    child.on("error", (e) => {
+      note(`cannot start the engine: ${e.message}`);
+      run.ended = true;
+      run.code = -1;
+    });
+    runs.set(id, run);
+    // A run left behind would hold its desk and its processes, so every
+    // command-line run has a lifetime: the one the page asked for, or a
+    // quarter of an hour. The page's Stop button ends one sooner.
+    const timeout = typeof body.timeout_ms === "number" && body.timeout_ms > 0 ? body.timeout_ms : 15 * 60 * 1000;
+    setTimeout(() => kill(id), timeout).unref();
+    return { run_id: id, stream_path: streamPath, trace_path: tracePath, result_path: resultPath };
+  }
+
+  async function cliEvents(run: CliRun) {
+    const st = statSync(run.streamPath, { throwIfNoEntry: false });
+    if (!st || st.size <= run.read) return;
+    const text = await readFile(run.streamPath);
+    const fresh = text.subarray(run.read).toString("utf8");
+    run.read = text.length;
+    for (const line of fresh.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        run.events.push(JSON.parse(line));
+      } catch {
+        /* the last line of a growing file can be half written */
+      }
+    }
+  }
+
+  function kill(id: string) {
+    const run = runs.get(id);
+    if (!run || run.ended) return;
+    run.child.kill("SIGTERM");
+    setTimeout(() => {
+      if (!run.ended) run.child.kill("SIGKILL");
+    }, 2000).unref();
+  }
+
+  async function cliStream(id: string, req: IncomingMessage, res: ServerResponse) {
+    const run = runs.get(id);
+    if (!run) throw new HttpError(404, `no run ${id}`);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    let closed = false;
+    let sentLines = 0;
+    let sentEvents = 0;
+    // A page that goes away does not end the run: its desk may be open in
+    // another window, and the run's lifetime is the one set at its start.
+    // (`res` rather than `req`: a request with no body is "complete" at once,
+    // and `req.on("close")` would end every stream as it opened.)
+    res.on("close", () => {
+      closed = true;
+    });
+    while (!closed) {
+      while (sentLines < run.lines.length) send("log", { line: run.lines[sentLines++] });
+      await cliEvents(run);
+      if (sentEvents < run.events.length) {
+        const fresh = run.events.slice(sentEvents);
+        sentEvents = run.events.length;
+        send("events", { events: fresh });
+      }
+      if (run.desk) {
+        send("desk", { url: run.desk, people: run.people });
+        run.desk = undefined; // announced once
+      }
+      if (run.ended) {
+        await cliEvents(run);
+        if (sentEvents < run.events.length) send("events", { events: run.events.slice(sentEvents) });
+        // A run that refused writes neither file; a half-written one is not
+        // worth failing the stream over.
+        const result = await readFile(run.resultPath, "utf8")
+          .then((t) => JSON.parse(t) as unknown)
+          .catch(() => undefined);
+        // The trace is one JSON document (TRACE.md); a stream is one event
+        // per line. Accept either, and never fail the stream over a file.
+        const events = await readFile(run.tracePath, "utf8")
+          .then((t) => {
+            try {
+              const doc = JSON.parse(t) as { events?: unknown[] };
+              if (Array.isArray(doc.events)) return doc.events;
+            } catch {
+              /* not one document: try the stream's shape */
+            }
+            return t
+              .split("\n")
+              .filter((l) => l.trim())
+              .map((l) => JSON.parse(l) as unknown);
+          })
+          .catch(() => undefined);
+        send("done", { code: run.code, result, trace_events: events, trace_path: run.tracePath });
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    res.end();
+    // The record stays, so the page can read the trace it left; the oldest
+    // ones go when there are more than a handful.
+    while (runs.size > 20) {
+      const oldest = runs.keys().next().value as string | undefined;
+      if (!oldest || oldest === id) break;
+      runs.delete(oldest);
+    }
+  }
+
+  /** The trace a command-line run wrote: the studio's own scratch, by run id. */
+  async function cliTrace(id: string) {
+    const run = runs.get(id);
+    if (!run) throw new HttpError(404, `no run ${id} (a restarted studio forgets its runs)`);
+    const c = await mcp();
+    return c.callTool("read_trace", { path: run.tracePath });
+  }
+
+  // -- The MCP job stream (no human neurons) -------------------------------
+
+  async function stream(jobId: string, req: IncomingMessage, res: ServerResponse) {
+    const c = await mcp();
+    const uri = `run://${jobId}`;
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    let ended = false;
+    let reading = false;
+    let dirty = false;
+    streaming++;
+
+    const finish = () => {
+      if (ended) return;
+      ended = true;
+      streaming--;
+      c.off("notification", onNote);
+      c.request("resources/unsubscribe", { uri }).catch(() => {});
+      res.end();
+    };
+
+    const refresh = async (): Promise<void> => {
+      if (ended) return;
+      if (reading) {
+        dirty = true;
+        return;
+      }
+      reading = true;
+      try {
+        const state = await c.readJson<{ status: string; trace_path?: string; [k: string]: unknown }>(uri);
+        if (state.status === "running") {
+          send("state", state);
+        } else {
+          let traceEvents: unknown[] | undefined;
+          if (state.trace_path) {
+            const t = await c.callTool<{ events?: unknown[] }>("read_trace", { path: state.trace_path });
+            if (!t.isError) traceEvents = t.body.events;
+          }
+          send("done", { ...state, trace_events: traceEvents });
+          finish();
+          return;
+        }
+      } catch (e) {
+        send("error", { message: (e as Error).message });
+        finish();
+        return;
+      } finally {
+        reading = false;
+      }
+      if (dirty) {
+        dirty = false;
+        void refresh();
+      }
+    };
+
+    const onNote = (n: Notification) => {
+      if (n.method === "notifications/resources/updated" && n.params?.uri === uri) void refresh();
+    };
+    c.on("notification", onNote);
+    res.on("close", finish);
+    try {
+      await c.request("resources/subscribe", { uri });
+    } catch (e) {
+      send("error", { message: (e as Error).message });
+      finish();
+      return;
+    }
+    await refresh();
+  }
+
+  // -- What the page may ask for --------------------------------------------
+
+  async function workspace() {
+    return { roots: rootsInfo(roots), engineRoot, engine: engineVersion(), studio: path.resolve(".") };
+  }
+
+  async function schemas() {
+    const c = await mcp();
+    const read = await c.request<{ contents: { text: string }[] }>("resources/read", { uri: "spec://network.schema.json" });
+    const network = JSON.parse(read.contents[0].text) as unknown;
+    const neuronFile = path.join(engineRoot, "spec/neuron.schema.json");
+    const neuron = JSON.parse(await readFile(neuronFile, "utf8")) as unknown;
+    return { network, neuron, from: { network: "the engine's spec://network.schema.json", neuron: neuronFile } };
+  }
+
+  async function trace(ref: string) {
+    const { abs } = resolveInRoot(roots, ref);
+    const c = await mcp();
+    return c.callTool("read_trace", { path: abs });
+  }
+
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+    const url = new URL(req.url ?? "/", "http://localhost");
+    if (!url.pathname.startsWith("/api/")) return false;
+    const body = req.method === "GET" ? {} : await readBody(req);
+    if (req.method === "GET" && url.pathname === "/api/workspace") return json(res, 200, await workspace()), true;
+    if (req.method === "GET" && url.pathname === "/api/schema") return json(res, 200, await schemas()), true;
+    if (req.method === "GET" && url.pathname === "/api/tree") return json(res, 200, await tree(url.searchParams.get("path") ?? "")), true;
+    if (req.method === "GET" && url.pathname === "/api/file") return json(res, 200, await file(url.searchParams.get("path") ?? "")), true;
+    if (req.method === "GET" && url.pathname === "/api/trace") return json(res, 200, await trace(url.searchParams.get("path") ?? "")), true;
+    if (req.method === "PUT" && url.pathname === "/api/file") return json(res, 200, await write(body.path, body.text, body.base_mtime)), true;
+    if (req.method === "POST" && url.pathname === "/api/file/new") return json(res, 200, await create(body)), true;
+    if (req.method === "POST" && url.pathname === "/api/file/delete") return json(res, 200, await remove(body.path)), true;
+    if (req.method === "POST" && url.pathname === "/api/check") return json(res, 200, await check(body)), true;
+    if (req.method === "POST" && url.pathname === "/api/describe") return json(res, 200, await describe(body)), true;
+    if (req.method === "POST" && url.pathname === "/api/run") return json(res, 200, await run(body)), true;
+    if (req.method === "POST" && url.pathname === "/api/cli-run") return json(res, 200, await cliRun(body)), true;
+    const cliTraceMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/trace$/);
+    if (req.method === "GET" && cliTraceMatch) return json(res, 200, await cliTrace(cliTraceMatch[1])), true;
+    const killMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/kill$/);
+    if (req.method === "POST" && killMatch) return kill(killMatch[1]), json(res, 200, { stopped: killMatch[1] }), true;
+    const jobStream = url.pathname.match(/^\/api\/jobs\/([A-Za-z0-9_-]+)\/stream$/);
+    if (req.method === "GET" && jobStream) return await stream(jobStream[1], req, res), true;
+    const cliStreamMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/stream$/);
+    if (req.method === "GET" && cliStreamMatch) return await cliStream(cliStreamMatch[1], req, res), true;
+    return json(res, 404, { error: "no such endpoint" }), true;
+  }
+
+  return {
+    middleware(req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) {
+      handle(req, res)
+        .then((done) => {
+          if (!done) next();
+        })
+        .catch((e) => {
+          if (res.headersSent) return res.end();
+          const status = e instanceof HttpError ? e.status : e instanceof PathError ? 400 : 500;
+          json(res, status, { error: (e as Error).message, current: (e as { current?: unknown }).current });
+        });
+    },
+    async close() {
+      for (const id of runs.keys()) kill(id);
+      if (client) (await client.catch(() => undefined))?.close();
+    },
+  };
+}
+
+class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function classify(name: string): string {
+  if (name.endsWith(".network.json")) return "network";
+  if (name.endsWith(".neuron.json")) return "neuron";
+  if (name.endsWith(".inputs.jsonl") || name.endsWith(".jsonl")) return "inputs";
+  if (name.endsWith(".md")) return "doc";
+  return "file";
+}
+
+/** A starter file, so a new thing begins at a shape the engine accepts. */
+function template(kind: string, name: string): string {
+  const id = path
+    .basename(name)
+    .replace(/\.(network|neuron)\.json$|\.jsonl$/, "")
+    .replace(/[^A-Za-z0-9_-]/g, "-")
+    .replace(/^[^A-Za-z]+/, "") || "network";
+  if (kind === "neuron") {
+    return JSON.stringify({ $schema: "../network.schema.json", version: 0, description: "", run: ["node", "program.mjs"] }, null, 2) + "\n";
+  }
+  if (kind === "inputs") return JSON.stringify({ at: 0, source: "in", payload: { type: "json", data: {} } }) + "\n";
+  return (
+    JSON.stringify(
+      {
+        version: 0,
+        name: id,
+        description: "",
+        neurons: [{ id: "in", description: "Where inputs enter.", source: true }],
+        links: [],
+      },
+      null,
+      2,
+    ) + "\n"
+  );
+}
+
+function json(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  } catch {
+    throw new HttpError(400, "the body is not JSON");
+  }
+}

@@ -1,0 +1,111 @@
+# agent-neuron-studio
+
+A web surface for [agent-neuron](../agent-neuron) networks: every field the
+closed schema allows, as a form; the engine's own verdict on what you wrote;
+the run as it happens; the trace afterwards; and the desk a `human` neuron
+opens, inside the same page.
+
+```
+browser (Vite + three.js)
+   │  HTTP + SSE
+   ▼
+bridge (Vite middleware, Node)
+   │  stdio JSON-RPC                       │  spawn
+   ▼                                       ▼
+neuron-engine mcp                    neuron-engine run --stream
+check / describe / start_run         (the desk, grants, peers, a program cap)
+```
+
+The studio does not carry a list of what a network may say. It asks the
+engine for its closed schemas (`spec://network.schema.json` over MCP, and
+`spec/neuron.schema.json` beside it) and builds the form from them, so a
+field added to the spec appears here the next time the page loads. Nothing in
+the page decides whether a file is a network: `check_network` does, on every
+edit (unsaved text is written to a scratch file in the same directory, so
+relative paths inside it still resolve the way the real file's would).
+
+## Run it
+
+```sh
+# 1. the engine, built from the agent-neuron checkout next to this repo
+(cd ../agent-neuron/rust-engine && cargo build)
+
+# 2. the page
+npm install
+npm run dev            # http://localhost:5190
+```
+
+`AGENT_NEURON_ROOT` (default `../agent-neuron`) is the engine's working
+directory and the source of both schemas. `NEURON_ENGINE` overrides the
+binary. `PORT` moves the page. `STUDIO_ROOTS` sets what the studio may read
+and write: `id=path,id=path`; by default it is
+
+| id | path | what it is |
+|---|---|---|
+| `engine` | `../agent-neuron` | the public spec, its examples and fixtures |
+| `kftcda` | `../agent-neuron-kftcda` | the private jobs (`jobs/<name>/`) |
+| `demos` | `../agent-neuron-demos` | the demos harness |
+
+Every path on the wire is `root:relative` (`kftcda:jobs/batch/batch.network.json`).
+The bridge refuses `..`, absolute paths, dotfiles, `.env`, `.git`, ssh
+material and symlinks that leave a root; a write refuses a file that changed
+on disk since it was read.
+
+`ENGINE` records the agent-neuron commit `npm run check` last passed on
+(`npm run pin` writes it). It is a record, not a requirement.
+
+## The four views
+
+**Design.** The file as a form: the network's own fields (`name`,
+`description`, `entry`, `exit`, `budget`, `ground`), every neuron with its
+kind, every option that kind carries (`threshold`, `within`, `maxHops`,
+`timeout`, `maxInflight`, `env`, `cwd`, `cost`, `effect`, `each`, `may`,
+`retry`, `args`), the links, and the file itself as JSON in the other tab
+(Apply parses it and the form follows). A neuron file opens as its own kind's
+form; an inputs file as JSONL with each line checked. The right column draws
+what the engine describes, so a network is visible before any traffic, and
+the engine's diagnostics sit under the form with file and line.
+
+**Run.** The inputs (loaded from the `.inputs.jsonl` beside the network when
+there is one), a timeout, and two routes:
+
+- *Run on the engine* — `start_run` over MCP, streamed from `run://{id}`.
+- *Run on the command line* — `neuron-engine run --stream`, which is the only
+  route that opens the **desk** (the engine refuses a network with `human`
+  neurons on its MCP surface: the desk is the person's page, not a tool
+  result), and the route that carries `--grants`, `--peers`, `--confine`,
+  `--at-once` and `--ping`.
+
+The log and the drawing follow the run; the desk's own page is embedded when
+it opens, and *Stop* ends a command-line run (an MCP run ends at its timeout:
+the engine has no cancel). Where the trace lands differs by route: the MCP
+route keeps it in the engine's own temp directory, the command-line route
+under `<root>/.studio/runs/` beside the network it ran.
+
+**Trace.** Every event of the run, filterable, with the payload of the row
+you pick; *Replay* draws the trace on the scrubber, and a double-click puts
+the playhead on a row. A trace file can be loaded by path.
+
+**Desk.** The last desk a run opened, embedded (the page the engine serves,
+bound to 127.0.0.1 and behind its token), with each granted person's own link
+when a grants file named them.
+
+## Check
+
+```sh
+npm run check          # tsc, vitest (the bridge test runs the real engine and answers a desk), vite build
+```
+
+The bridge tests are skipped when the engine binary is missing (`cargo build`
+in `rust-engine` first). They write only inside a temporary directory.
+
+## What it is not
+
+- **Not a spec.** The schemas, the engine and the desk are agent-neuron's; a
+  change there is a change to that repo, on a `feat/` branch, with made-up
+  data.
+- **Not deployed.** It is a local tool: it listens on localhost, has no
+  accounts and no auth, and reads only inside the roots it is given.
+- **Not an editor for behavior it cannot see.** It shows what `describe` and
+  the trace say; a composed neuron's inner traffic stays sealed, as TRACE.md
+  has it.

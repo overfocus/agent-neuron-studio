@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>neuron studio</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1 class="mark">neuron <span>studio</span></h1>
+    <small class="by">agent-neuron, by
+      <svg viewBox="0 0 390 60" role="img" aria-label="kevinferron.com"><defs><linearGradient id="kfg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="390" y2="0"><stop offset="0" stop-color="#39ff00"/><stop offset=".45" stop-color="#7dffb0"/><stop offset="1" stop-color="#22d3ee"/></linearGradient><filter id="kfglow" x="-10%" y="-60%" width="120%" height="220%" color-interpolation-filters="sRGB"><feDropShadow dx="0" dy="0" stdDeviation=".18" flood-color="#39ff00" flood-opacity=".28" result="t"/><feDropShadow in="t" dx="0" dy="0" stdDeviation="1.2" flood-color="#22d3ee" flood-opacity=".13"/></filter></defs><text x="195" y="32" text-anchor="middle" dominant-baseline="middle" font-family="Pixelify Sans, monospace" font-weight="600" font-size="40" letter-spacing="2" fill="url(#kfg)" filter="url(#kfglow)">kevinferron.com</text></svg>
+    </small>
+  </div>
+  <div id="docbar">
+    <span id="filepath" class="path">nothing open</span>
+    <span id="dirty" class="chip" hidden>unsaved</span>
+    <span id="state" role="status">connecting to the engine…</span>
+  </div>
+  <div id="actions">
+    <button id="check" type="button" title="ask the engine to check the file (⌘↵)">Check</button>
+    <button id="save" type="button" title="write the file (⌘S)">Save</button>
+    <span id="engine" class="tag" title="the engine binary">engine</span>
+  </div>
+</header>
+
+<nav id="tabs" role="tablist" aria-label="Views">
+  <button type="button" role="tab" data-tab="design" aria-selected="true">Design</button>
+  <button type="button" role="tab" data-tab="run">Run</button>
+  <button type="button" role="tab" data-tab="trace">Trace</button>
+  <button type="button" role="tab" data-tab="desk">Desk<span id="deskdot" class="dot" hidden></span></button>
+</nav>
+
+<main>
+  <aside id="tree" aria-label="Files">
+    <div class="tree-head">
+      <h2>Workspace</h2>
+      <input id="filter" type="search" placeholder="filter…" aria-label="Filter files">
+    </div>
+    <div id="roots"></div>
+  </aside>
+
+  <section id="middle">
+    <div id="view-design" class="view" role="tabpanel">
+      <div id="form"></div>
+    </div>
+    <div id="view-run" class="view" role="tabpanel" hidden>
+      <div class="run-panel">
+        <div class="run-row">
+          <button id="run-mcp" type="button" class="primary">Run on the engine</button>
+          <button id="run-cli" type="button">Run on the command line</button>
+          <button id="stop" type="button" class="danger" disabled>Stop</button>
+          <label class="inline">timeout <input id="timeout" type="number" min="1" step="1000" value="60000"> ms</label>
+          <span id="run-state" role="status" class="muted"></span>
+        </div>
+        <details class="run-options">
+          <summary>run options</summary>
+          <div class="grid2">
+            <label>at once <input id="at-once" type="number" min="1" placeholder="no cap"></label>
+            <label>grants file <input id="grants" type="text" placeholder="kftcda:jobs/x/grants.json"></label>
+            <label>peers file <input id="peers" type="text" placeholder=""></label>
+            <label>confine file <input id="confine" type="text" placeholder=""></label>
+            <label>ping every <input id="ping" type="number" min="1" placeholder="ms"></label>
+          </div>
+          <p class="muted small">The command-line route is the one that carries a person at the desk, grants, peers and confinement; the engine's MCP route refuses a network with a <code>human</code> neuron.</p>
+        </details>
+        <label class="block-label" for="inputs">inputs (JSONL)</label>
+        <textarea id="inputs" rows="8" spellcheck="false" placeholder='{"at":0,"source":"in","payload":{"type":"json","data":{}}}'></textarea>
+        <div class="run-row">
+          <button id="load-inputs" type="button">Load the file beside this one</button>
+          <span id="inputs-note" class="muted small"></span>
+        </div>
+        <div id="desk-banner" class="banner" hidden></div>
+        <ol id="runlog" role="log" aria-live="polite"></ol>
+      </div>
+    </div>
+
+    <div id="view-trace" class="view" role="tabpanel" hidden>
+      <div class="trace-panel">
+        <div class="run-row">
+          <input id="trace-filter" type="search" placeholder="filter events (type, neuron, text)" aria-label="Filter events">
+          <label class="inline"><input id="trace-errors" type="checkbox"> only trouble</label>
+          <button id="trace-play" type="button">Replay</button>
+          <button id="trace-load" type="button">Load a trace file…</button>
+          <span id="trace-count" class="muted small"></span>
+        </div>
+        <div id="trace-detail" class="trace-detail" hidden></div>
+        <table id="trace-table">
+          <thead><tr><th>t</th><th>type</th><th>where</th><th>what</th></tr></thead>
+          <tbody id="trace-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <aside id="side">
+    <div id="stage" aria-label="The network in 3D. Drag to orbit, scroll to zoom, click a neuron for its details."></div>
+    <div id="inspector" aria-label="Selected neuron" hidden></div>
+    <footer id="timeline">
+      <button id="play" type="button" disabled aria-label="Play">▶</button>
+      <input id="scrub" type="range" min="0" max="0" value="0" step="1" disabled aria-label="Playhead (ms)">
+      <output id="clock">0 ms</output>
+      <label>Speed
+        <select id="speed">
+          <option value="0.25">¼×</option>
+          <option value="0.5">½×</option>
+          <option value="1" selected>1×</option>
+          <option value="2">2×</option>
+          <option value="4">4×</option>
+        </select>
+      </label>
+      <span id="count" class="muted small"></span>
+      <ul id="legend" aria-label="Legend"></ul>
+    </footer>
+  </aside>
+
+  <section id="view-desk" hidden aria-label="The desk">
+    <div class="desk-bar">
+      <h2>The desk</h2>
+      <span id="desk-state" class="muted">no run has opened one yet</span>
+      <a id="desk-open" href="#" target="_blank" rel="noopener" hidden>open in a browser ↗</a>
+      <ul id="desk-people" class="people"></ul>
+    </div>
+    <iframe id="desk-frame" title="The desk: a person's page for this run" hidden></iframe>
+  </section>
+</main>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

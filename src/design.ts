@@ -1,0 +1,630 @@
+// The design surface: every field a network file may hold, as a form.
+//
+// The form is built from the engine's closed schemas (src/schema.ts), so it
+// carries no field list of its own. Edits mutate the document in place; the
+// caller checks the result on the engine and draws it. The JSON view is the
+// same document in other clothes: edit it there, press Apply, and the form
+// follows — or the parse error is shown where it happened.
+import type { CheckBody, FileBody } from "./api.ts";
+import {
+  blankOf,
+  discriminator,
+  neuronFileKinds as readNeuronFileKinds,
+  neuronKinds as readNeuronKinds,
+  networkFields as readNetworkFields,
+  type FieldSpec,
+  type KindSpec,
+} from "./schema.ts";
+import {
+  addLink,
+  addNeuron,
+  canonical,
+  kindOf,
+  linksOf,
+  neuronsOf,
+  parseJson,
+  removeLink,
+  removeNeuron,
+  renameNeuron,
+  setFileKind,
+  setKind,
+  setPath,
+  withDependents,
+  type Doc,
+} from "./ops.ts";
+import { renderFields } from "./form.ts";
+
+export interface DesignHooks {
+  /** A value changed: the file is dirty, and the caller should check it soon. */
+  changed(): void;
+}
+
+const KIND_COLOR: Record<string, string> = {
+  source: "#39ff00",
+  run: "#ff9f43",
+  serve: "#22d3ee",
+  http: "#facc15",
+  human: "#f472b6",
+  network: "#a78bfa",
+  neuron: "#a78bfa",
+};
+
+export class DesignView {
+  private file: FileBody | null = null;
+  private networkDoc: Doc | null = null;
+  private body: Doc | null = null;
+  private inputs = "";
+  private kinds: KindSpec[] = [];
+  private fileKinds: KindSpec[] = [];
+  private netFields: FieldSpec[] = [];
+  private networkSchema: Record<string, any> = {};
+  private neuronSchema: Record<string, any> = {};
+  private selected: string | null = null;
+  private jsonOpen = false;
+  private diagnostics: CheckBody | null = null;
+  private savedText = "";
+  /** The document as it was opened or last saved, for the dirty flag. */
+  private baseline = "";
+
+  constructor(
+    private form: HTMLElement,
+    private hooks: DesignHooks,
+  ) {}
+
+  setSchemas(network: Record<string, any>, neuron: Record<string, any>): void {
+    this.networkSchema = network;
+    this.neuronSchema = neuron;
+    this.kinds = readNeuronKinds(network);
+    this.fileKinds = readNeuronFileKinds(neuron);
+    this.netFields = readNetworkFields(network);
+  }
+
+  get path(): string | null {
+    return this.file?.path ?? null;
+  }
+
+  get kind(): string {
+    return this.file?.kind ?? "file";
+  }
+
+  get dirty(): boolean {
+    return !!this.file && this.snapshot() !== this.baseline;
+  }
+
+  /** What the document holds now, independent of how the file was formatted. */
+  private snapshot(): string {
+    if (this.kind === "inputs") return this.inputs;
+    return JSON.stringify(this.networkDoc ?? this.body ?? null);
+  }
+
+  /** The text the file would be written as. */
+  text(): string {
+    if (!this.file) return "";
+    if (this.kind === "inputs") return this.inputs;
+    if (this.kind === "network" && this.networkDoc) return canonical(this.networkDoc, this.networkSchema, this.kinds);
+    if (this.kind === "neuron" && this.body) return canonical(this.body, this.neuronSchema, this.fileKinds);
+    if (this.kind === "file") return this.body?.text as string ?? "";
+    return this.file.text;
+  }
+
+  /** The network this file declares, when it declares one. */
+  network(): Doc | null {
+    return this.kind === "network" ? this.networkDoc : null;
+  }
+
+  /** Put one neuron in the editor, as a click on the drawing does. */
+  focusNeuron(id: string): void {
+    if (!this.networkDoc || !neuronsOf(this.networkDoc).some((n) => n.id === id)) return;
+    this.selected = id;
+    this.render();
+  }
+
+  /** The ids of the network's neurons, for picking a run's inputs. */
+  neuronIds(): string[] {
+    return neuronsOf(this.networkDoc ?? {}).map((n) => String(n.id));
+  }
+
+  open(file: FileBody, savedText?: string): void {
+    this.file = file;
+    this.savedText = savedText ?? file.text;
+    this.diagnostics = null;
+    this.selected = null;
+    this.jsonOpen = false;
+    this.networkDoc = null;
+    this.body = null;
+    this.inputs = "";
+    if (file.kind === "inputs") {
+      this.inputs = file.text;
+    } else if (file.kind === "network" || file.kind === "neuron") {
+      const parsed = parseJson(file.text);
+      if (parsed.ok) {
+        if (file.kind === "network") {
+          this.networkDoc = parsed.doc as Doc;
+          this.selected = neuronsOf(this.networkDoc)[0]?.id as string | undefined ?? null;
+        } else this.body = parsed.doc as Doc;
+      } else {
+        this.diagnostics = { ok: false, error: `not JSON: ${parsed.error}` };
+      }
+    } else this.body = { text: file.text };
+    this.baseline = this.snapshot();
+    this.render();
+  }
+
+  markSaved(text: string): void {
+    this.savedText = text;
+    this.baseline = this.snapshot();
+    this.render();
+  }
+
+  showDiagnostics(result: CheckBody | null): void {
+    this.diagnostics = result;
+    const box = this.form.querySelector<HTMLElement>(".diagnostics");
+    if (box) this.fillDiagnostics(box);
+  }
+
+  // -- Rendering ----------------------------------------------------------
+
+  render(): void {
+    this.form.replaceChildren();
+    if (!this.file) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "Pick a network or a neuron file on the left, or make one with the + beside a folder.";
+      this.form.append(empty);
+      return;
+    }
+    const head = document.createElement("div");
+    head.className = "doc-head";
+    const title = document.createElement("h2");
+    title.textContent = this.file.rel;
+    title.title = this.file.path;
+    const tag = document.createElement("span");
+    tag.className = "tag";
+    tag.textContent = this.kind;
+    head.append(title, tag);
+    this.form.append(head);
+
+    if (this.kind === "network" && this.networkDoc) this.renderNetwork();
+    else if (this.kind === "neuron" && this.body) this.renderNeuronFile();
+    else if (this.kind === "inputs") this.renderInputs();
+    else if (this.kind === "file") this.renderText();
+    else {
+      const p = document.createElement("p");
+      p.className = "bad";
+      p.textContent = "This file is not JSON the studio can open as a form; its text is in the JSON view if you want it.";
+    }
+
+    if (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs") this.form.append(this.jsonBlock());
+
+    const diags = document.createElement("section");
+    diags.className = "diagnostics";
+    this.form.append(diags);
+    this.fillDiagnostics(diags);
+  }
+
+  private renderNetwork(): void {
+    const doc = this.networkDoc!;
+    const section = document.createElement("section");
+    section.className = "block";
+    const h = document.createElement("h3");
+    h.textContent = "The network";
+    section.append(h);
+    renderFields(section, this.netFields, doc, [], this.hooksFor([]));
+    this.form.append(section);
+
+    this.form.append(this.neuronsBlock());
+    this.form.append(this.linksBlock());
+  }
+
+  private neuronsBlock(): HTMLElement {
+    const doc = this.networkDoc!;
+    const box = document.createElement("section");
+    box.className = "block";
+    const h = document.createElement("h3");
+    h.textContent = `Neurons (${neuronsOf(doc).length})`;
+    box.append(h);
+
+    const list = document.createElement("div");
+    list.className = "neuron-list";
+    neuronsOf(doc).forEach((entry, i) => {
+      const id = String(entry.id ?? `#${i}`);
+      const kind = kindOf(this.kinds, entry);
+      const row = document.createElement("div");
+      row.className = "neuron-row";
+      row.classList.toggle("chosen", this.selected === id);
+      const dot = document.createElement("span");
+      dot.className = "kind";
+      dot.style.background = KIND_COLOR[kind] ?? "#b4b4bc";
+      const name = document.createElement("button");
+      name.type = "button";
+      name.className = "link";
+      name.textContent = id;
+      name.onclick = () => {
+        this.selected = id;
+        this.render();
+      };
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = kind === "network" ? "composed" : kind;
+      const desc = document.createElement("span");
+      desc.className = "snippet";
+      desc.textContent = String(entry.description ?? "");
+      row.append(dot, name, tag, desc);
+      list.append(row);
+    });
+    box.append(list);
+
+    const add = document.createElement("div");
+    add.className = "addbar";
+    const select = document.createElement("select");
+    select.append(new Option("add a neuron…", ""));
+    for (const k of this.kinds) select.append(new Option(k.label, k.kind));
+    select.onchange = () => {
+      if (!select.value) return;
+      const next = addNeuron(doc, this.kinds, select.value, blankOf(this.kinds, select.value, select.value));
+      this.networkDoc = next;
+      this.selected = neuronsOf(next).at(-1)?.id as string ?? null;
+      this.hooks.changed();
+      this.render();
+    };
+    add.append(select);
+    box.append(add);
+
+    const entry = this.selected ? neuronsOf(doc).find((n) => n.id === this.selected) : undefined;
+    if (entry) box.append(this.neuronEditor(entry));
+    return box;
+  }
+
+  private neuronEditor(entry: Doc): HTMLElement {
+    const doc = this.networkDoc!;
+    const index = neuronsOf(doc).findIndex((n) => n.id === entry.id);
+    const at: (string | number)[] = ["neurons", index];
+    const kind = kindOf(this.kinds, entry);
+    const spec = this.kinds.find((k) => k.kind === kind) ?? this.kinds[0];
+    const box = document.createElement("div");
+    box.className = "neuron-editor";
+
+    const top = document.createElement("div");
+    top.className = "editor-top";
+    const kindSel = document.createElement("select");
+    for (const k of this.kinds) kindSel.append(new Option(k.label, k.kind));
+    kindSel.value = kind;
+    kindSel.title = "the kind of neuron this is";
+    kindSel.onchange = () => {
+      this.networkDoc = setKind(doc, this.kinds, String(entry.id), kindSel.value);
+      this.hooks.changed();
+      this.render();
+    };
+    const idInput = document.createElement("input");
+    idInput.type = "text";
+    idInput.value = String(entry.id ?? "");
+    idInput.className = "idinput";
+    idInput.title = "the neuron's id: links, entry, exit and the ground name it";
+    idInput.onchange = () => {
+      const next = idInput.value.trim();
+      if (!next || next === entry.id) return;
+      if (neuronsOf(this.networkDoc!).some((n) => n.id === next)) {
+        window.alert(`There is already a neuron called ${next}.`);
+        idInput.value = String(entry.id);
+        return;
+      }
+      this.networkDoc = renameNeuron(this.networkDoc!, String(entry.id), next);
+      this.selected = next;
+      this.hooks.changed();
+      this.render();
+    };
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "danger";
+    del.textContent = "delete";
+    del.onclick = () => {
+      if (!window.confirm(`Delete the neuron ${entry.id}? Every link that names it goes too.`)) return;
+      this.networkDoc = removeNeuron(this.networkDoc!, String(entry.id));
+      this.selected = neuronsOf(this.networkDoc!).at(0)?.id as string ?? null;
+      this.hooks.changed();
+      this.render();
+    };
+    top.append(kindSel, idInput, del);
+    box.append(top);
+
+    const disc = spec.fields.find((f) => f.required && f.key !== "id");
+    if (disc) {
+      const chip = document.createElement("p");
+      chip.className = "muted small";
+      chip.textContent = `${disc.key}: ${JSON.stringify(entry[disc.key])} — the kind's own key; another kind changes it.`;
+      box.append(chip);
+    }
+    const fields = document.createElement("div");
+    fields.className = "fields";
+    // `entry` is the object the form edits, so the path into it starts at its root;
+    // `at` is where it sits in the file, for the fields that depend on a sibling.
+    renderFields(fields, spec.fields, entry, [], { ...this.hooksFor(at), skip: new Set(["id", discriminator(this.kinds)]) });
+    box.append(fields);
+    return box;
+  }
+
+  private linksBlock(): HTMLElement {
+    const doc = this.networkDoc!;
+    const box = document.createElement("section");
+    box.className = "block";
+    const h = document.createElement("h3");
+    h.textContent = `Links (${linksOf(doc).length})`;
+    box.append(h);
+    const ids = neuronsOf(doc).map((n) => String(n.id));
+
+    const table = document.createElement("div");
+    table.className = "links";
+    linksOf(doc).forEach((link, i) => {
+      const row = document.createElement("div");
+      row.className = "link-row";
+      const from = idSelect(ids, link.from);
+      const arrow = document.createElement("span");
+      arrow.className = "arrow";
+      arrow.textContent = "→";
+      const to = idSelect(ids, link.to);
+      const off = document.createElement("button");
+      off.type = "button";
+      off.className = "unset";
+      off.textContent = "×";
+      off.title = "remove this link";
+      const apply = () => {
+        const next = structuredClone(this.networkDoc!) as Doc;
+        setPath(next, ["links", i, "from"], from.value);
+        setPath(next, ["links", i, "to"], to.value);
+        this.networkDoc = next;
+        this.hooks.changed();
+        this.render();
+      };
+      from.onchange = apply;
+      to.onchange = apply;
+      off.onclick = () => {
+        this.networkDoc = removeLink(this.networkDoc!, i);
+        this.hooks.changed();
+        this.render();
+      };
+      row.append(from, arrow, to, off);
+      table.append(row);
+    });
+    box.append(table);
+
+    const add = document.createElement("div");
+    add.className = "addbar";
+    const from = idSelect(ids, ids[0] ?? "");
+    const arrow = document.createElement("span");
+    arrow.className = "arrow";
+    arrow.textContent = "→";
+    const to = idSelect(ids, ids[1] ?? ids[0] ?? "");
+    const put = document.createElement("button");
+    put.type = "button";
+    put.textContent = "link";
+    put.onclick = () => {
+      this.networkDoc = addLink(this.networkDoc!, from.value, to.value);
+      this.hooks.changed();
+      this.render();
+    };
+    add.append(from, arrow, to, put);
+    box.append(add);
+    return box;
+  }
+
+  private renderNeuronFile(): void {
+    const doc = this.body!;
+    const kind = kindOf(this.fileKinds, doc);
+    const spec = this.fileKinds.find((k) => k.kind === kind) ?? this.fileKinds[0];
+    const section = document.createElement("section");
+    section.className = "block";
+    const h = document.createElement("h3");
+    h.textContent = "The neuron";
+    section.append(h);
+
+    const top = document.createElement("div");
+    top.className = "editor-top";
+    const kindSel = document.createElement("select");
+    for (const k of this.fileKinds) kindSel.append(new Option(k.label, k.kind));
+    kindSel.value = kind;
+    kindSel.title = "the kind this file describes";
+    kindSel.onchange = () => {
+      this.body = setFileKind(doc, this.fileKinds, kindSel.value);
+      this.hooks.changed();
+      this.render();
+    };
+    top.append(kindSel);
+    section.append(top);
+
+    const fields = document.createElement("div");
+    fields.className = "fields";
+    renderFields(fields, spec.fields, doc, [], this.hooksFor([]));
+    section.append(fields);
+
+    const where = document.createElement("p");
+    where.className = "muted small";
+    where.textContent =
+      "A neuron file is drawn where a network names it: the entry carries the id, the position and this network's rules; the file carries what is true wherever the program runs (SPEC 2.10).";
+    section.append(where);
+    this.form.append(section);
+  }
+
+  private renderInputs(): void {
+    const section = document.createElement("section");
+    section.className = "block";
+    const h = document.createElement("h3");
+    h.textContent = "Inputs";
+    section.append(h);
+    const area = document.createElement("textarea");
+    area.className = "inputsbox";
+    area.rows = 12;
+    area.spellcheck = false;
+    area.value = this.inputs;
+    area.oninput = () => {
+      this.inputs = area.value;
+      const lines = section.querySelector(".input-lines");
+      if (lines) lines.replaceWith(this.inputLines());
+      this.hooks.changed();
+    };
+    section.append(area, this.inputLines());
+    const hint = document.createElement("p");
+    hint.className = "muted small";
+    hint.textContent = "One { at, source, payload } per line: `at` is the run's millisecond, `source` a source neuron's id, `payload` either { type: \"json\", data } or { type: \"text\", text }.";
+    section.append(hint);
+    this.form.append(section);
+  }
+
+  private inputLines(): HTMLElement {
+    const list = document.createElement("ol");
+    list.className = "input-lines";
+    const lines = this.inputs.split("\n").filter((l) => l.trim());
+    let bad = 0;
+    lines.forEach((line, i) => {
+      const li = document.createElement("li");
+      const parsed = parseJson(line);
+      if (!parsed.ok) {
+        bad++;
+        li.className = "bad";
+        li.textContent = `${i + 1}: not JSON`;
+      } else {
+        const doc = parsed.doc as Doc;
+        li.textContent = `${i + 1}${doc.at !== undefined ? ` @${String(doc.at)}` : ""}${doc.source ? ` from ${String(doc.source)}` : ""}`;
+      }
+      list.append(li);
+    });
+    if (!lines.length) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "no inputs: a run needs at least one line";
+      list.append(li);
+    }
+    if (bad) {
+      const li = document.createElement("li");
+      li.className = "bad";
+      li.textContent = `${bad} line${bad === 1 ? "" : "s"} will be refused`;
+      list.append(li);
+    }
+    return list;
+  }
+
+  private renderText(): void {
+    const area = document.createElement("textarea");
+    area.className = "textbox";
+    area.rows = 20;
+    area.spellcheck = false;
+    area.value = (this.body?.text as string) ?? "";
+    area.oninput = () => {
+      this.body = { text: area.value };
+      this.hooks.changed();
+    };
+    this.form.append(area);
+  }
+
+  private jsonBlock(): HTMLElement {
+    const details = document.createElement("details");
+    details.className = "json";
+    details.open = this.jsonOpen;
+    details.addEventListener("toggle", () => (this.jsonOpen = details.open));
+    const summary = document.createElement("summary");
+    summary.textContent = "the file itself (JSON)";
+    const area = document.createElement("textarea");
+    area.className = "jsonbox";
+    area.rows = 14;
+    area.spellcheck = false;
+    area.value = this.text();
+    const apply = document.createElement("button");
+    apply.type = "button";
+    apply.textContent = "Apply";
+    const note = document.createElement("span");
+    note.className = "muted small";
+    apply.onclick = () => {
+      if (this.kind === "inputs") {
+        this.inputs = area.value;
+        this.savedText = area.value === this.savedText ? this.savedText : this.savedText;
+      } else {
+        const parsed = parseJson(area.value);
+        if (!parsed.ok) {
+          note.textContent = ` not JSON: ${parsed.error}`;
+          note.classList.add("bad");
+          return;
+        }
+        if (this.kind === "network") this.networkDoc = parsed.doc as Doc;
+        else this.body = parsed.doc as Doc;
+      }
+      note.classList.remove("bad");
+      note.textContent = "";
+      this.hooks.changed();
+      this.render();
+    };
+    const bar = document.createElement("div");
+    bar.className = "addbar";
+    bar.append(apply, note);
+    details.append(summary, area, bar);
+    return details;
+  }
+
+  private hooksFor(at: (string | number)[]): { onInput(): void; onStructure(): void } {
+    return {
+      onInput: () => {
+        if (this.networkDoc && at.length === 3 && at[2] === "within") {
+          const next = withDependents(this.networkDoc, at);
+          if (next !== this.networkDoc) {
+            this.networkDoc = next;
+            this.hooks.changed();
+            this.render();
+            return;
+          }
+        }
+        this.hooks.changed();
+      },
+      onStructure: () => {
+        this.hooks.changed();
+        this.render();
+      },
+    };
+  }
+
+  private fillDiagnostics(target: HTMLElement): void {
+    target.replaceChildren();
+    const h = document.createElement("h3");
+    h.textContent = "The engine's check";
+    target.append(h);
+    const d = this.diagnostics;
+    if (!d) {
+      const p = document.createElement("p");
+      p.className = "muted small";
+      p.textContent = "not checked yet";
+      target.append(p);
+      return;
+    }
+    if (d.error) {
+      const p = document.createElement("p");
+      p.className = "bad";
+      p.textContent = d.error;
+      target.append(p);
+      return;
+    }
+    const list = document.createElement("ul");
+    list.className = "diag";
+    for (const e of d.errors ?? []) list.append(diagLine(e, "error"));
+    for (const w of d.warnings ?? []) list.append(diagLine(w, "warn"));
+    if (!list.childElementCount) {
+      const li = document.createElement("li");
+      li.className = "ok";
+      li.textContent = "0 errors, 0 warnings — the engine accepts it as it stands";
+      list.append(li);
+    }
+    target.append(list);
+  }
+}
+
+function idSelect(ids: string[], value: string): HTMLSelectElement {
+  const select = document.createElement("select");
+  for (const id of ids) select.append(new Option(id, id));
+  if (!ids.includes(value) && value) select.append(new Option(`${value} (gone)`, value));
+  select.value = value;
+  return select;
+}
+
+function diagLine(d: { file: string | null; line: number | null; message: string }, cls: string): HTMLLIElement {
+  const li = document.createElement("li");
+  li.className = cls;
+  const where = [d.file, d.line].filter((x) => x !== null && x !== undefined).join(":");
+  li.textContent = where ? `${where} — ${d.message}` : d.message;
+  return li;
+}
