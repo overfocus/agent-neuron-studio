@@ -18,6 +18,7 @@ import {
   addNeuron,
   canonical,
   documentOrder,
+  duplicateNeuron,
   kindOf,
   newNetwork,
   parseJson,
@@ -220,6 +221,33 @@ describe("what the studio does to a network", () => {
     const parsed = parseJson(text);
     expect(parsed.ok).toBe(true);
     if (parsed.ok) expect(canonical(parsed.doc as Record<string, unknown>, network, kinds)).toBe(text);
+  });
+
+  it("duplicates a neuron with a new id and the links that feed it", () => {
+    let doc = newNetwork("copy");
+    doc.neurons = [
+      { id: "in", source: true },
+      { id: "review", run: ["node", "review.mjs"], threshold: 2, within: 400 },
+      { id: "lead", human: true },
+    ];
+    doc.links = [
+      { from: "in", to: "review" },
+      { from: "review", to: "lead" },
+    ];
+    doc = duplicateNeuron(doc, "review");
+    const copy = (doc.neurons as any[])[2];
+    expect(copy.id).toBe("review2");
+    expect(copy).toMatchObject({ run: ["node", "review.mjs"], threshold: 2, within: 400 });
+    expect(copy).not.toBe((doc.neurons as any[])[1]);
+    // What feeds the original feeds the copy; what it fed is not doubled.
+    expect(doc.links).toEqual([
+      { from: "in", to: "review" },
+      { from: "review", to: "lead" },
+      { from: "in", to: "review2" },
+    ]);
+    // Twice duplicated, the ids stay apart.
+    doc = duplicateNeuron(doc, "review");
+    expect((doc.neurons as any[]).map((n) => n.id)).toEqual(["in", "review", "review3", "review2", "lead"]);
   });
 
   it("changes a neuron file's kind and keeps only what the new kind carries", () => {

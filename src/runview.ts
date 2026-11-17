@@ -40,7 +40,7 @@ export interface RunHooks {
   hasHuman(): boolean;
   onDesk(url: string, people: { id?: string; name?: string; roles?: string[]; url?: string }[]): void;
   onLive(events: TraceEvent[]): void;
-  onDone(events: TraceEvent[], note: string): void;
+  onDone(events: TraceEvent[], note: string, trouble: boolean): void;
 }
 
 const LOG_MAX = 400;
@@ -88,6 +88,7 @@ export class RunView {
     }
     const human = this.hooks.hasHuman();
     this.els.mcp.title = human ? "the engine's MCP route refuses a network with a human neuron: use the command line" : "";
+    this.els.mcp.disabled = human;
     this.state(human ? "this network needs a person: run it on the command line" : "ready");
   }
 
@@ -190,7 +191,7 @@ export class RunView {
     src.addEventListener("desk", (m) => {
       const { url: desk, people } = JSON.parse((m as MessageEvent).data) as { url: string; people: unknown[] };
       this.hooks.onDesk(desk, (people ?? []) as never);
-      this.line(`the desk is open: ${desk}`);
+      this.line(`the desk is open: ${desk.replace(/token=[0-9a-f]{16,}/, "token=…")}`);
       this.state("a person is answering at the desk");
     });
     src.addEventListener("done", (m) => {
@@ -210,7 +211,7 @@ export class RunView {
       const note = `${all.length} events${trouble ? ` · ${trouble}` : ""}${done.trace_path ? ` · trace ${done.trace_path}` : ""}`;
       this.line(`finished: ${note}${done.reason ?? done.error ? ` — ${done.reason ?? done.error}` : ""}`);
       this.state(`done: ${note}`, !!trouble);
-      this.hooks.onDone(all, note);
+      this.hooks.onDone(all, note, !!trouble);
       src.close();
       this.source = null;
     });
@@ -238,7 +239,9 @@ export class RunView {
   private line(text: string): void {
     if (!text) return;
     const li = document.createElement("li");
-    li.textContent = text;
+    // A desk token is the person's key to their page: the log says a desk is
+    // open and stops there. The page itself carries the URL it needs.
+    li.textContent = text.replace(/token=[0-9a-f]{16,}/g, "token=…");
     this.els.log.append(li);
     while (this.els.log.childElementCount > LOG_MAX) this.els.log.firstElementChild!.remove();
     this.els.log.scrollTop = this.els.log.scrollHeight;

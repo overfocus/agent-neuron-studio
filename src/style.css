@@ -276,3 +276,25 @@ body.at-desk #middle, body.at-desk #side { display: none; }
   body.at-desk #view-desk { grid-column: 1; }
   .grid2 { grid-template-columns: 1fr; }
 }
+
+/* -- The diff against the saved file ------------------------------------------ */
+.changes .run-row { gap: 10px; }
+.changes h3 { margin: 0; }
+pre.diff {
+  margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02); font: 12px/1.55 var(--mono); overflow: auto; max-height: 42vh;
+}
+pre.diff span { display: block; white-space: pre; }
+pre.diff .diff-add { color: var(--accent); }
+pre.diff .diff-del { color: var(--error); }
+pre.diff .diff-same { color: var(--muted); }
+pre.diff .diff-gap { color: var(--muted); font-style: italic; }
+
+/* -- A file the run carries --------------------------------------------------- */
+.run-file { border: 1px solid rgba(34, 211, 238, 0.35); background: rgba(34, 211, 238, 0.05); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.run-file h3 { margin: 0; font-family: var(--pixel); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cyan); flex: 1; }
+.run-file textarea { width: 100%; }
+.grow { flex: 1 1 220px; min-width: 0; }
+.pair { display: flex; align-items: center; gap: 4px; }
+.pair input { flex: 1 1 auto; min-width: 0; }
+.with-edit .pair { width: 100%; }

@@ -154,6 +154,26 @@ export function setFileKind(doc: Doc, kinds: KindSpec[], kind: string): Doc {
   return out;
 }
 
+/**
+ * A copy of a neuron, right after it: the same fields under a new id, and the
+ * links that feed it — a second reviewer listening to what the first listens
+ * to. The copy's own outgoing links are not made: two paths forward is a
+ * change nobody asked for.
+ */
+export function duplicateNeuron(doc: Doc, id: string): Doc {
+  const next = structuredClone(doc) as Doc;
+  const list = neuronsOf(next);
+  const at = list.findIndex((n) => n.id === id);
+  if (at < 0) return doc;
+  const copy = structuredClone(list[at]) as Doc;
+  copy.id = uniqueId(next, id);
+  list.splice(at + 1, 0, copy);
+  next.neurons = list;
+  const inbound = linksOf(next).filter((l) => l.to === id && l.from !== id);
+  if (inbound.length) next.links = [...linksOf(next), ...inbound.map((l) => ({ from: l.from, to: copy.id as string }))];
+  return next;
+}
+
 export function addLink(doc: Doc, from: string, to: string): Doc {
   if (!from || !to) return doc;
   const links = linksOf(doc);

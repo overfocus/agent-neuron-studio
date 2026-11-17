@@ -24,15 +24,18 @@ import {
   neuronsOf,
   parseJson,
   removeLink,
+  duplicateNeuron,
   removeNeuron,
   renameNeuron,
   setFileKind,
   setKind,
   setPath,
+  uniqueId,
   withDependents,
   type Doc,
 } from "./ops.ts";
 import { renderFields } from "./form.ts";
+import { diffSummary, lineDiff, type DiffRow } from "./diff.ts";
 
 export interface DesignHooks {
   /** A value changed: the file is dirty, and the caller should check it soon. */
@@ -62,6 +65,7 @@ export class DesignView {
   private selected: string | null = null;
   private jsonOpen = false;
   private diagnostics: CheckBody | null = null;
+  private changesEl: HTMLElement | null = null;
   private savedText = "";
   /** The document as it was opened or last saved, for the dirty flag. */
   private baseline = "";
@@ -158,6 +162,7 @@ export class DesignView {
 
   showDiagnostics(result: CheckBody | null): void {
     this.diagnostics = result;
+    this.refreshChanges();
     const box = this.form.querySelector<HTMLElement>(".diagnostics");
     if (box) this.fillDiagnostics(box);
   }
@@ -195,6 +200,12 @@ export class DesignView {
     }
 
     if (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs") this.form.append(this.jsonBlock());
+    // Always there, so an edit can fill it without re-rendering the form
+    // (a re-render would take the focus out of the field being typed in).
+    this.changesEl = document.createElement("section");
+    this.changesEl.className = "block changes";
+    this.form.append(this.changesEl);
+    this.refreshChanges();
 
     const diags = document.createElement("section");
     diags.className = "diagnostics";
@@ -313,6 +324,17 @@ export class DesignView {
       this.hooks.changed();
       this.render();
     };
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.textContent = "duplicate";
+    copy.title = "the same neuron under a new id, with the links that feed it";
+    copy.onclick = () => {
+      const nextId = uniqueId(doc, String(entry.id));
+      this.networkDoc = duplicateNeuron(doc, String(entry.id));
+      this.selected = nextId;
+      this.hooks.changed();
+      this.render();
+    };
     const del = document.createElement("button");
     del.type = "button";
     del.className = "danger";
@@ -324,7 +346,7 @@ export class DesignView {
       this.hooks.changed();
       this.render();
     };
-    top.append(kindSel, idInput, del);
+    top.append(kindSel, idInput, copy, del);
     box.append(top);
 
     const disc = spec.fields.find((f) => f.required && f.key !== "id");
@@ -558,6 +580,59 @@ export class DesignView {
     return details;
   }
 
+  /** Fill the changes section in place; hidden while nothing is changed. */
+  private refreshChanges(): void {
+    const section = this.changesEl;
+    if (!section) return;
+    section.hidden = !this.dirty;
+    if (!this.dirty) return this.fillChanges(section);
+    this.fillChanges(section);
+  }
+
+  /** What the edit changed, against the file as it was opened or last saved. */
+  private fillChanges(section: HTMLElement): void {
+    section.replaceChildren();
+    if (!this.dirty) return;
+    const head = document.createElement("div");
+    head.className = "run-row";
+    const h = document.createElement("h3");
+    const rows = lineDiff(this.savedText, this.text());
+    const { added, removed } = diffSummary(rows);
+    h.textContent = "Changes since the saved file";
+    const tally = document.createElement("span");
+    tally.className = "muted small";
+    tally.textContent = `+${added} −${removed}`;
+    const revert = document.createElement("button");
+    revert.type = "button";
+    revert.className = "danger";
+    revert.textContent = "revert";
+    revert.title = "throw the edit away and read the saved file again";
+    revert.onclick = () => {
+      if (window.confirm("Discard every change since the file was saved?")) this.revert();
+    };
+    head.append(h, tally, revert);
+    section.append(head);
+
+    const pre = document.createElement("pre");
+    pre.className = "diff";
+    const limit = 400;
+    for (const row of rows.slice(0, limit)) pre.append(diffLine(row));
+    if (rows.length > limit) {
+      const more = document.createElement("span");
+      more.className = "gap";
+      more.textContent = `… ${rows.length - limit} more rows\n`;
+      pre.append(more);
+    }
+    section.append(pre);
+  }
+
+  /** Put the saved file's text back in the editor. */
+  revert(): void {
+    if (!this.file) return;
+    this.open({ ...this.file, text: this.savedText }, this.savedText);
+    this.hooks.changed();
+  }
+
   private hooksFor(at: (string | number)[]): { onInput(): void; onStructure(): void } {
     return {
       onInput: () => {
@@ -571,6 +646,7 @@ export class DesignView {
           }
         }
         this.hooks.changed();
+        this.refreshChanges();
       },
       onStructure: () => {
         this.hooks.changed();
@@ -611,6 +687,15 @@ export class DesignView {
     }
     target.append(list);
   }
+}
+
+function diffLine(row: DiffRow): HTMLElement {
+  const line = document.createElement("span");
+  line.className = `diff-${row.kind}`;
+  const mark = row.kind === "add" ? "+" : row.kind === "del" ? "−" : row.kind === "gap" ? "" : " ";
+  const place = row.kind === "del" ? row.before : row.after;
+  line.textContent = row.kind === "gap" ? `\n  ${row.text}\n` : `${String(place ?? "").padStart(4)} ${mark} ${row.text}\n`;
+  return line;
 }
 
 function idSelect(ids: string[], value: string): HTMLSelectElement {

@@ -77,6 +77,12 @@ export class Stage {
     this.sync();
   }
 
+  /** A run ended badly (stopped, refused): the counts it left are not a state. */
+  forget(): void {
+    this.scene.resetActivity();
+    this.sync();
+  }
+
   /** A trace, replayed from its start. */
   replay(events: TraceEvent[]): void {
     this.player.load(events);

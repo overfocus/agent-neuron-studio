@@ -11,6 +11,7 @@ import { DesignView } from "./design.ts";
 import { RunView } from "./runview.ts";
 import { Stage, describeEvent } from "./stage.ts";
 import { TraceView } from "./traceview.ts";
+import { RunFileEditor, type RunFileKind } from "./runfiles.ts";
 import { Tree } from "./tree.ts";
 import type { DescribeBody, NeuronDesc } from "./types.ts";
 
@@ -118,7 +119,7 @@ const run = new RunView(
       }
       stage.live(events);
     },
-    onDone: (events, note) => {
+    onDone: (events, note, trouble) => {
       running = false;
       deskState.textContent = "the run is over: the desk is closed";
       deskBanner.hidden = true;
@@ -128,6 +129,8 @@ const run = new RunView(
         // The note counts the events already; the table counts them itself.
         trace.setEvents(events, note.replace(/^\d+ events(?:\s*·\s*)?/, ""));
       }
+      // A run that was stopped leaves calls "waiting" that nobody will answer.
+      if (trouble) stage.forget();
     },
   },
 );
@@ -225,6 +228,35 @@ async function refresh(preview: boolean): Promise<void> {
 function hasHuman(): boolean {
   const net = described?.body.ok ? described.body.network : null;
   return !!net?.neurons.some((n: NeuronDesc) => n.kind === "human");
+}
+
+// -- The files a run carries ---------------------------------------------------
+
+const RUN_FILE_INPUT: Record<RunFileKind, string> = { grants: "#grants", peers: "#peers", confine: "#confine" };
+const runFileEditor = new RunFileEditor(
+  {
+    container: $("#run-file-editor"),
+    title: $("#rfe-title"),
+    blurb: $("#rfe-blurb"),
+    path: $<HTMLInputElement>("#rfe-path"),
+    load: $<HTMLButtonElement>("#rfe-load"),
+    save: $<HTMLButtonElement>("#rfe-save"),
+    starter: $<HTMLButtonElement>("#rfe-starter"),
+    text: $<HTMLTextAreaElement>("#rfe-text"),
+    problems: $("#rfe-problems"),
+    close: $<HTMLButtonElement>("#rfe-close"),
+  },
+  status,
+);
+for (const button of document.querySelectorAll<HTMLButtonElement>(".edit-runfile")) {
+  button.onclick = () => {
+    const kind = button.dataset.kind as RunFileKind;
+    const field = document.querySelector<HTMLInputElement>(RUN_FILE_INPUT[kind]);
+    runFileEditor.open(kind, field?.value.trim() ?? "", (k, path) => {
+      const target = document.querySelector<HTMLInputElement>(RUN_FILE_INPUT[k]);
+      if (target) target.value = path;
+    });
+  };
 }
 
 // -- The inspector: the neuron a click picked --------------------------------

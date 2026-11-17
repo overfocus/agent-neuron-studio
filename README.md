@@ -61,10 +61,13 @@ on disk since it was read.
 kind, every option that kind carries (`threshold`, `within`, `maxHops`,
 `timeout`, `maxInflight`, `env`, `cwd`, `cost`, `effect`, `each`, `may`,
 `retry`, `args`), the links, and the file itself as JSON in the other tab
-(Apply parses it and the form follows). A neuron file opens as its own kind's
-form; an inputs file as JSONL with each line checked. The right column draws
-what the engine describes, so a network is visible before any traffic, and
-the engine's diagnostics sit under the form with file and line.
+(Apply parses it and the form follows). A neuron can be duplicated: the same
+fields under a new id, with the links that feed it. A neuron file opens as its
+own kind's form; an inputs file as JSONL with each line checked. The right
+column draws what the engine describes, so a network is visible before any
+traffic, and the engine's diagnostics sit under the form with file and line.
+While the file differs from what was saved, a diff of the edit sits above the
+diagnostics, with *revert* to throw it away.
 
 **Run.** The inputs (loaded from the `.inputs.jsonl` beside the network when
 there is one), a timeout, and two routes:
@@ -75,6 +78,12 @@ there is one), a timeout, and two routes:
   neurons on its MCP surface: the desk is the person's page, not a tool
   result), and the route that carries `--grants`, `--peers`, `--confine`,
   `--at-once` and `--ping`.
+
+The three files a run carries beside its network have an editor there too:
+`grants` (who may answer what, decision 0010), `peers` (which machine runs
+which neuron, decision 0013) and `confine` (what a program may touch,
+decision 0018). Each opens from the run options, with a starter of the shape
+the file's parser wants; the studio reads it early, and the run still judges.
 
 The log and the drawing follow the run; the desk's own page is embedded when
 it opens, and *Stop* ends a command-line run (an MCP run ends at its timeout:
