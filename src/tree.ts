@@ -4,11 +4,18 @@
 // directory opens it, and nothing in this list renames, creates or deletes.
 // A stray click in a 40-row job tree is too close to losing a network, and the
 // tree is not where those decisions belong.
+//
+// It is also filtered: by default it shows what a network is made of and what
+// a run leaves behind — network files, neuron files, and the `.jsonl` lists
+// that are inputs, streams and traces — and the rest of a checkout is one
+// switch away. A directory always shows, because it is the way in.
 import { api, type Entry, type Workspace } from "./api.ts";
 
 export interface TreeHooks {
   open(path: string): void;
 }
+
+export type TreeMode = "networks" | "all";
 
 const ICONS: Record<Entry["kind"], string> = {
   dir: "▸",
@@ -19,22 +26,75 @@ const ICONS: Record<Entry["kind"], string> = {
   file: "·",
 };
 
+/** The kinds a network is made of, and the ones a run leaves behind. */
+const NETWORKISH = new Set<Entry["kind"]>(["network", "neuron", "inputs"]);
+
+/**
+ * What the tree shows: directories always (they are the way in), and files by
+ * the mode — the network's own, or everything — narrowed by the filter box.
+ */
+export function visible(entries: Entry[], mode: TreeMode, filter: string): Entry[] {
+  const needle = filter.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (entry.kind !== "dir" && mode === "networks" && !NETWORKISH.has(entry.kind)) return false;
+    if (needle && !entry.name.toLowerCase().includes(needle)) return false;
+    return true;
+  });
+}
+
+const MODE_KEY = "studio.tree";
+
+function readMode(): TreeMode {
+  try {
+    return localStorage.getItem(MODE_KEY) === "all" ? "all" : "networks";
+  } catch {
+    return "networks";
+  }
+}
+
 export class Tree {
   private cache = new Map<string, Entry[]>();
   private open = new Set<string>();
   private current: string | null = null;
   private filter = "";
   private roots: Workspace["roots"] = [];
+  private mode: TreeMode = readMode();
 
   constructor(
     private el: HTMLElement,
     private filterEl: HTMLInputElement,
+    private modeEl: HTMLElement,
     private hooks: TreeHooks,
   ) {
     filterEl.addEventListener("input", () => {
       this.filter = filterEl.value.trim().toLowerCase();
       this.render();
     });
+    for (const button of modeEl.querySelectorAll<HTMLButtonElement>("button[data-mode]")) {
+      button.onclick = () => this.setMode(button.dataset.mode as TreeMode);
+    }
+    this.showMode();
+  }
+
+  setMode(mode: TreeMode): void {
+    this.mode = mode;
+    try {
+      localStorage.setItem(MODE_KEY, mode);
+    } catch {
+      /* no storage: the choice just does not stick */
+    }
+    this.showMode();
+    this.render();
+  }
+
+  get treeMode(): TreeMode {
+    return this.mode;
+  }
+
+  private showMode(): void {
+    for (const button of this.modeEl.querySelectorAll<HTMLButtonElement>("button[data-mode]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.mode === this.mode));
+    }
   }
 
   async load(workspace: Workspace): Promise<void> {
@@ -112,7 +172,12 @@ export class Tree {
     box.className = "branch";
     box.style.setProperty("--depth", String(depth));
     const entries = this.cache.get(path) ?? [];
-    const matching = this.filter ? entries.filter((e) => e.name.toLowerCase().includes(this.filter) || e.kind === "dir") : entries;
+    const matching = visible(entries, this.mode, this.filter);
+    // What the mode and the filter left out, so an empty-looking directory
+    // says why it is empty and offers the way to the rest.
+    const afterMode = visible(entries, this.mode, "");
+    const hiddenByMode = entries.length - afterMode.length;
+    const hiddenByFilter = afterMode.length - matching.length;
     for (const entry of matching) {
       if (entry.kind === "dir") {
         const row = document.createElement("div");
@@ -146,10 +211,26 @@ export class Tree {
       row.append(icon, label);
       box.append(row);
     }
+
+    if (hiddenByMode || hiddenByFilter) {
+      const hint = document.createElement("div");
+      hint.className = "row hint";
+      hint.style.setProperty("--depth", String(depth));
+      const text = document.createElement("span");
+      if (hiddenByMode) {
+        text.textContent = `${hiddenByMode} more file${hiddenByMode === 1 ? "" : "s"}`;
+        const show = document.createElement("button");
+        show.type = "button";
+        show.className = "mini-text";
+        show.textContent = "show all";
+        show.onclick = () => this.setMode("all");
+        hint.append(text, show);
+      } else {
+        text.textContent = `${hiddenByFilter} hidden by the filter`;
+        hint.append(text);
+      }
+      box.append(hint);
+    }
     return box;
   }
-
-
-
-
 }

@@ -39,6 +39,10 @@
     <div class="tree-head">
       <h2>Workspace</h2>
       <input id="filter" type="search" placeholder="filter…" aria-label="Filter files">
+      <div class="modes tree-modes" id="tree-mode" role="group" aria-label="What the workspace shows">
+        <button type="button" data-mode="networks" title="network files, neuron files, and the .jsonl a run reads and leaves">networks</button>
+        <button type="button" data-mode="all" title="every file in the roots">all</button>
+      </div>
     </div>
     <div id="roots"></div>
   </aside>

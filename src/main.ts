@@ -136,7 +136,7 @@ const run = new RunView(
   },
 );
 
-const tree = new Tree(rootsEl, $<HTMLInputElement>("#filter"), {
+const tree = new Tree(rootsEl, $<HTMLInputElement>("#filter"), $("#tree-mode"), {
   open: (path) => void open(path),
 });
 

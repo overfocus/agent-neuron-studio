@@ -385,3 +385,9 @@ pre.code-view code { white-space: pre; }
 .tok-number { color: var(--cyan); }
 .tok-keyword { color: var(--violet); }
 .tok-variable { color: #7dffb0; }
+
+.tree-modes { margin: 2px 0 4px; }
+.tree-modes button { font-size: 10px; padding: 1px 8px; }
+
+.row.hint { color: var(--muted); font-size: 11.5px; gap: 8px; }
+.row.hint .mini-text { background: none; border: 0; padding: 0; color: var(--cyan); font-size: 11.5px; text-decoration: underline; }
