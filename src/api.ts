@@ -6,6 +6,8 @@ export interface Entry {
   path: string;
   kind: "dir" | "network" | "neuron" | "inputs" | "doc" | "file";
   size: number | null;
+  /** A directory: whether anything below it is a network's own file. */
+  networks?: boolean;
 }
 
 export interface Workspace {

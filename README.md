@@ -70,10 +70,13 @@ highlighted, read-only view with the raw text one tab away.
 The workspace tree on the left opens files and nothing else — no rename, no
 delete, no new file — and by default it shows only what a network is made of
 and what a run leaves behind: `*.network.json`, `*.neuron.json` and the
-`.jsonl` lists (inputs, streams, traces). Every directory shows, because it is
-the way in; a directory that hides files says how many and offers *show all*.
-The `all` switch beside the filter shows the rest of the checkout, and the
-choice sticks. Clicking a value in the tree
+`.jsonl` lists (inputs, streams, traces). A directory shows only when something
+under it is one of those, so a `docs/` with no networks in it does not take
+space; the bridge walks the tree once per directory to answer that (skipping
+`node_modules`, `target`, `dist`, and hidden directories) and caches it for a
+minute. The `all` switch beside the filter shows the rest of the checkout, and
+the choice sticks; a directory that hides things says how many and offers
+*show all*. Clicking a value in the tree
 puts its field in front of you — the neuron is selected and the row is
 scrolled to and flashed. A neuron can be duplicated: the same
 fields under a new id, with the links that feed it. A neuron file opens as its

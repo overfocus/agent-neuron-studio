@@ -45,6 +45,12 @@ beforeAll(async () => {
   if (!ready) return;
   mkdirSync(path.join(tmp, "jobs/echo"), { recursive: true });
   mkdirSync(path.join(tmp, "jobs/desk"), { recursive: true });
+  // For the tree's default filter: one directory with nothing a network needs,
+  // one that holds a network only two levels down.
+  mkdirSync(path.join(tmp, "notes"), { recursive: true });
+  writeFileSync(path.join(tmp, "notes/readme.md"), "# notes\n");
+  mkdirSync(path.join(tmp, "deep/a/b"), { recursive: true });
+  writeFileSync(path.join(tmp, "deep/a/b/deep.network.json"), JSON.stringify(echo, null, 2) + "\n");
   writeFileSync(path.join(tmp, "jobs/echo/echo.sh"), "cat\n");
   writeFileSync(path.join(tmp, "jobs/echo/echo.network.json"), JSON.stringify(echo, null, 2) + "\n");
   writeFileSync(path.join(tmp, "jobs/desk/desk.network.json"), JSON.stringify(deskNet, null, 2) + "\n");
@@ -115,6 +121,14 @@ describe.skipIf(!ready)("the workspace", () => {
       "network:echo.network.json",
       "file:echo.sh",
     ]);
+  });
+
+  it("says whether a directory holds a network file anywhere below it", async () => {
+    const r = await (await get("/api/tree?path=tmp:")).json();
+    const flag = Object.fromEntries(r.entries.map((e: { name: string; networks?: boolean }) => [e.name, e.networks]));
+    expect(flag.jobs).toBe(true);
+    expect(flag.deep).toBe(true); // two levels down: a/b/deep.network.json
+    expect(flag.notes).toBe(false); // only a .md
   });
 
   it("refuses a path outside every root", async () => {

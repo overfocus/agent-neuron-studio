@@ -130,6 +130,42 @@ export function createStudio(opts: StudioOptions) {
     return version;
   }
 
+  // -- What a directory holds, for the tree's default filter ----------------
+
+  const networkCache = new Map<string, { at: number; value: boolean }>();
+
+  /**
+   * Whether a directory holds, anywhere below it, a network file, a neuron
+   * file or a `.jsonl`. The answer is what lets the page hide a `docs/` that
+   * has nothing to do with a network. Cached for a minute: a listing walks a
+   * whole checkout once, not once per repaint.
+   */
+  async function hasNetworks(dir: string): Promise<boolean> {
+    const hit = networkCache.get(dir);
+    if (hit && Date.now() - hit.at < 60_000) return hit.value;
+    const value = await walkForNetworks(dir, { left: 40_000 });
+    networkCache.set(dir, { at: Date.now(), value });
+    return value;
+  }
+
+  async function walkForNetworks(dir: string, budget: { left: number }): Promise<boolean> {
+    if (budget.left <= 0) return true; // too big to answer: show it rather than hide it
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const entry of entries) {
+      if (budget.left-- <= 0) return true;
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
+        if (await walkForNetworks(path.join(dir, entry.name), budget)) return true;
+      } else if (NETWORKISH.has(classify(entry.name))) return true;
+    }
+    return false;
+  }
+
   // -- Files --------------------------------------------------------------
 
   async function tree(ref: string) {
@@ -137,15 +173,22 @@ export function createStudio(opts: StudioOptions) {
     const entries = await readdir(abs, { withFileTypes: true }).catch((e) => {
       throw new HttpError(400, `${ref}: ${(e as NodeJS.ErrnoException).code === "ENOENT" ? "no such directory" : (e as Error).message}`);
     });
-    const out = entries
-      .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules" && e.name !== "target")
-      .map((e) => ({
-        name: e.name,
-        path: `${root.id}:${rel ? `${rel}/` : ""}${e.name}`,
-        kind: e.isDirectory() ? "dir" : (classify(e.name) as string),
-        size: e.isDirectory() ? null : sizeOf(path.join(abs, e.name)),
-      }))
-      .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1));
+    const kept = entries.filter((e) => !e.name.startsWith(".") && !SKIP_DIRS.has(e.name));
+    const out = await Promise.all(
+      kept.map(async (e) => {
+        const kind = e.isDirectory() ? "dir" : (classify(e.name) as string);
+        return {
+          name: e.name,
+          path: `${root.id}:${rel ? `${rel}/` : ""}${e.name}`,
+          kind,
+          size: e.isDirectory() ? null : sizeOf(path.join(abs, e.name)),
+          // Whether anything under this directory is a network file, a neuron
+          // file or a .jsonl: the page hides a directory that holds none.
+          networks: e.isDirectory() ? await hasNetworks(path.join(abs, e.name)) : undefined,
+        };
+      }),
+    );
+    out.sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1));
     return { path: ref, root: root.id, rel, entries: out };
   }
 
@@ -631,6 +674,12 @@ class HttpError extends Error {
     super(message);
   }
 }
+
+/** Directories never worth walking for the tree: build output and caches. */
+const SKIP_DIRS = new Set(["node_modules", "target", "dist", "build", "vendor", ".git", ".studio"]);
+
+/** The kinds a network is made of, plus the lists a run reads and leaves. */
+const NETWORKISH = new Set(["network", "neuron", "inputs"]);
 
 function classify(name: string): string {
   if (name.endsWith(".network.json")) return "network";

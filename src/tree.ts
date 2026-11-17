@@ -30,13 +30,17 @@ const ICONS: Record<Entry["kind"], string> = {
 const NETWORKISH = new Set<Entry["kind"]>(["network", "neuron", "inputs"]);
 
 /**
- * What the tree shows: directories always (they are the way in), and files by
- * the mode — the network's own, or everything — narrowed by the filter box.
+ * What the tree shows. In `networks` mode: a file only when it is one a network
+ * is made of or a run leaves behind, and a directory only when something under
+ * it is (a `docs/` with no networks in it is not a way in to anything). In
+ * `all` mode everything shows. The filter box narrows names, directories too.
  */
 export function visible(entries: Entry[], mode: TreeMode, filter: string): Entry[] {
   const needle = filter.trim().toLowerCase();
   return entries.filter((entry) => {
-    if (entry.kind !== "dir" && mode === "networks" && !NETWORKISH.has(entry.kind)) return false;
+    if (mode === "networks") {
+      if (entry.kind === "dir" ? entry.networks === false : !NETWORKISH.has(entry.kind)) return false;
+    }
     if (needle && !entry.name.toLowerCase().includes(needle)) return false;
     return true;
   });
@@ -218,7 +222,7 @@ export class Tree {
       hint.style.setProperty("--depth", String(depth));
       const text = document.createElement("span");
       if (hiddenByMode) {
-        text.textContent = `${hiddenByMode} more file${hiddenByMode === 1 ? "" : "s"}`;
+        text.textContent = `${hiddenByMode} more item${hiddenByMode === 1 ? "" : "s"}`;
         const show = document.createElement("button");
         show.type = "button";
         show.className = "mini-text";
