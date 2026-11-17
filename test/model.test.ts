@@ -74,6 +74,7 @@ describe("the schema as the studio reads it", () => {
     expect(pick(run.fields, "each")!.type).toBe("boolean");
     expect(pick(run.fields, "each")!.const).toBe(true);
     expect(pick(run.fields, "timeout")!.max).toBe(3600000);
+    expect(pick(run.fields, "description")!.type).toBe("multiline");
   });
 
   it("gives a human neuron a day, and no in-flight cap", () => {

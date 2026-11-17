@@ -86,7 +86,9 @@ function typeOf(node: Schema): FieldType | null {
 
 function fieldOf(key: string, root: Schema, node: Schema | undefined, required: boolean): FieldSpec | null {
   const r = resolve(root, node);
-  const type = typeOf(r);
+  let type = typeOf(r);
+  // A description is prose wherever it sits, whatever the schema's length cap.
+  if (key === "description" && type === "string") type = "multiline";
   if (!type) return null;
   const spec: FieldSpec = { key, type, required };
   if (typeof r.description === "string") spec.description = r.description;
