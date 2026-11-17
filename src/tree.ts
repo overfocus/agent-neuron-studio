@@ -1,14 +1,13 @@
 // The file tree: the workspace roots, one directory at a time.
 //
-// The studio may only touch what a root holds (the bridge refuses anything
-// else), so the tree is the whole of what it can edit: networks, the neuron
-// files beside them, their inputs, and any program or note in the same tree.
+// It is read-only, and deliberately so: a click opens a file, a click on a
+// directory opens it, and nothing in this list renames, creates or deletes.
+// A stray click in a 40-row job tree is too close to losing a network, and the
+// tree is not where those decisions belong.
 import { api, type Entry, type Workspace } from "./api.ts";
 
 export interface TreeHooks {
   open(path: string): void;
-  /** A file was made or removed: the caller may want to reload the open one. */
-  changed(): void;
 }
 
 const ICONS: Record<Entry["kind"], string> = {
@@ -127,13 +126,7 @@ export class Tree {
         const label = document.createElement("span");
         label.textContent = entry.name;
         label.onclick = () => void this.toggle(entry.path);
-        const make = document.createElement("button");
-        make.type = "button";
-        make.className = "mini";
-        make.title = `a new file in ${entry.name}`;
-        make.textContent = "+";
-        make.onclick = () => void this.create(entry.path);
-        row.append(twisty, label, make);
+        row.append(twisty, label);
         box.append(row);
         if (open) box.append(this.branch(entry.path, depth + 1));
         continue;
@@ -156,22 +149,7 @@ export class Tree {
     return box;
   }
 
-  private async create(dirPath: string): Promise<void> {
-    const name = window.prompt(`A new file in ${dirPath.replace(/^[^:]*:/, "") || "/"}: a name ending .network.json, .neuron.json or .inputs.jsonl`, "");
-    if (!name) return;
-    const path = `${dirPath.replace(/\/$/, "")}/${name}`;
-    const kind = name.endsWith(".network.json") ? "network" : name.endsWith(".neuron.json") ? "neuron" : name.endsWith(".jsonl") ? "inputs" : "network";
-    try {
-      await api.create(path, kind);
-      this.cache.delete(dirPath);
-      this.open.add(dirPath);
-      await this.list(dirPath);
-      this.render();
-      this.hooks.open(path);
-    } catch (e) {
-      window.alert((e as Error).message);
-    }
-  }
+
 
 
 }

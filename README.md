@@ -62,7 +62,10 @@ kind, every option that kind carries (`threshold`, `within`, `maxHops`,
 `timeout`, `maxInflight`, `env`, `cwd`, `cost`, `effect`, `each`, `may`,
 `retry`, `args`), the links, and the file itself as JSON in the other tab
 (a tree by default, expandable and collapsible, with the text behind a
-switch: Apply parses it and the form follows). Clicking a value in the tree
+switch: Apply parses it and the form follows). The same panes serve any
+`.json` that is not a network: it opens on its tree, with the raw text beside
+it. The workspace tree on the left opens files and nothing else — no rename,
+no delete, no new file. Clicking a value in the tree
 puts its field in front of you — the neuron is selected and the row is
 scrolled to and flashed. A neuron can be duplicated: the same
 fields under a new id, with the links that feed it. A neuron file opens as its

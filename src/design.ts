@@ -38,6 +38,7 @@ import { renderFields } from "./form.ts";
 import { diffSummary, lineDiff, type DiffRow } from "./diff.ts";
 import { collapseAll, expandAll, jsonTree, pathKey, type JsonPath } from "./jsontree.ts";
 import { renderMarkdown } from "./markdown.ts";
+import { defaultPane, panesFor, settlePane, type Pane } from "./panes.ts";
 
 export interface DesignHooks {
   /** A value changed: the file is dirty, and the caller should check it soon. */
@@ -67,7 +68,7 @@ export class DesignView {
   private selected: string | null = null;
   private jsonMode: "tree" | "text" = readJsonMode();
   /** The design's two panes: the fields, or the file as JSON. */
-  private pane: "fields" | "json" = "fields";
+  private pane: Pane = "fields";
   /** A note's three moods: the rendered page, the two side by side, the marks. */
   private mdMode: "preview" | "both" | "markdown" = "preview";
   private diagnostics: CheckBody | null = null;
@@ -158,6 +159,7 @@ export class DesignView {
         this.diagnostics = { ok: false, error: `not JSON: ${parsed.error}` };
       }
     } else this.body = { text: file.text };
+    this.pane = defaultPane(file.kind, file.rel);
     this.baseline = this.snapshot();
     this.render();
   }
@@ -195,33 +197,36 @@ export class DesignView {
     tag.className = "tag";
     tag.textContent = this.kind;
     head.append(title, tag);
-    // Two panes, chosen up here where the eye lands: the fields, or the file.
-    if (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs") {
-      const panes = document.createElement("div");
-      panes.className = "modes panes";
-      for (const pane of ["fields", "json"] as const) {
+    // The panes, chosen up here where the eye lands: the fields, the JSON tree,
+    // or the raw text. Any .json file gets the tree, network or not.
+    const panes = panesFor(this.kind, this.file.rel);
+    const pane = settlePane(this.kind, this.file.rel, this.pane);
+    if (panes.length) {
+      const bar = document.createElement("div");
+      bar.className = "modes panes";
+      for (const name of panes) {
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = pane === "fields" ? "fields" : "json";
-        button.setAttribute("aria-pressed", String(this.pane === pane));
+        button.textContent = name;
+        button.setAttribute("aria-pressed", String(pane === name));
         button.onclick = () => {
-          this.pane = pane;
+          this.pane = name;
           this.render();
         };
-        panes.append(button);
+        bar.append(button);
       }
-      head.append(panes);
+      head.append(bar);
     }
     this.form.append(head);
 
-    if (this.pane === "json" && (this.kind === "network" || this.kind === "neuron" || this.kind === "inputs")) {
-      this.form.append(this.jsonBlock());
-    } else if (this.kind === "network" && this.networkDoc) this.renderNetwork();
+    if (pane === "json" && panes.length) this.form.append(this.jsonBlock());
+    else if (pane === "text" && panes.length) this.renderText();
+    else if (this.kind === "network" && this.networkDoc) this.renderNetwork();
     else if (this.kind === "neuron" && this.body) this.renderNeuronFile();
     else if (this.kind === "inputs") this.renderInputs();
     else if (this.kind === "doc") this.renderDoc();
     else if (this.kind === "file") this.renderText();
-    else if (this.kind !== "network" && this.kind !== "neuron") {
+    else {
       const p = document.createElement("p");
       p.className = "bad";
       p.textContent = "This file is not JSON the studio can open as a form; its text is in the JSON view if you want it.";
@@ -701,7 +706,9 @@ export class DesignView {
       section.append(view);
       const hint = document.createElement("p");
       hint.className = "muted small";
-      hint.textContent = "Click a value to put its field in front of you; switch to text to edit the whole file at once.";
+      hint.textContent = this.isPlainJson()
+        ? "The file as it stands; switch to text to edit it."
+        : "Click a value to put its field in front of you; switch to text to edit the whole file at once.";
       section.append(hint);
       return section;
     }
@@ -718,7 +725,7 @@ export class DesignView {
     note.className = "muted small";
     apply.onclick = () => {
       if (this.kind === "inputs") this.inputs = area.value;
-      else {
+      else if (this.kind === "network" || this.kind === "neuron") {
         const parsed = parseJson(area.value);
         if (!parsed.ok) {
           note.textContent = ` not JSON: ${parsed.error}`;
@@ -727,6 +734,14 @@ export class DesignView {
         }
         if (this.kind === "network") this.networkDoc = parsed.doc as Doc;
         else this.body = parsed.doc as Doc;
+      } else {
+        const parsed = parseJson(area.value);
+        if (!parsed.ok) {
+          note.textContent = ` not JSON: ${parsed.error}`;
+          note.classList.add("bad");
+          return;
+        }
+        this.body = { text: area.value };
       }
       note.classList.remove("bad");
       note.textContent = "";
@@ -738,6 +753,11 @@ export class DesignView {
     bar.append(apply, note);
     section.append(area, bar);
     return section;
+  }
+
+  /** A .json that is not a network, a neuron file or an inputs list. */
+  isPlainJson(): boolean {
+    return this.kind === "file" && /\.json$/i.test(this.file?.rel ?? "");
   }
 
   /** What the tree shows: the document as it stands, or the inputs line by line. */
@@ -757,6 +777,14 @@ export class DesignView {
     }
     if (this.kind === "network") return this.networkDoc ?? {};
     if (this.kind === "neuron") return this.body ?? {};
+    if (this.isPlainJson()) {
+      // A plain .json: whatever the buffer holds, or what is wrong with it.
+      try {
+        return JSON.parse(this.text()) as unknown;
+      } catch (e) {
+        return { error: `not JSON: ${(e as Error).message}`, text: this.text() };
+      }
+    }
     return this.body ?? {};
   }
 
@@ -766,6 +794,8 @@ export class DesignView {
    * scrolled to and flashed.
    */
   focusPath(path: JsonPath): void {
+    // A plain .json has no form to jump to; the tree stays where it is.
+    if (!panesFor(this.kind, this.file?.rel ?? "").includes("fields")) return;
     let redraw = this.pane !== "fields";
     this.pane = "fields";
     if (this.kind === "network" && path[0] === "neurons" && typeof path[1] === "number") {

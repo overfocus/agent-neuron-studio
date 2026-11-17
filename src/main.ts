@@ -32,6 +32,7 @@ const deskState = $("#desk-state");
 const deskOpen = $<HTMLAnchorElement>("#desk-open");
 const deskPeople = $("#desk-people");
 const deskBanner = $("#desk-banner");
+const stageNote = $("#stage-note");
 
 let described: { isError: boolean; body: DescribeBody } | null = null;
 let mtime = 0;
@@ -137,9 +138,6 @@ const run = new RunView(
 
 const tree = new Tree(rootsEl, $<HTMLInputElement>("#filter"), {
   open: (path) => void open(path),
-  changed: () => {
-    if (design.path) void api.file(design.path).then((f) => design.markSaved(design.dirty ? design.text() : f.text)).catch(() => undefined);
-  },
 });
 
 // -- Opening and saving --------------------------------------------------------
@@ -156,6 +154,20 @@ async function open(path: string): Promise<void> {
     history.replaceState(null, "", `?open=${encodeURIComponent(path)}`);
     void tree.reveal(path);
     run.setNetwork(path);
+    // The right column draws a network; anything else says so rather than
+    // leaving a black square with no explanation.
+    const notes: Record<string, string> = {
+      neuron: "A neuron file is drawn where a network names it — open a network that uses it.",
+      inputs: "Inputs draw nothing on their own: they are the traffic a run carries.",
+      doc: "A note has no shape to draw.",
+      file: "This file is not a network: there is nothing to draw.",
+    };
+    if (design.kind === "network") stageNote.hidden = true;
+    else {
+      stage.clear();
+      stageNote.hidden = false;
+      stageNote.textContent = notes[design.kind] ?? notes.file;
+    }
     markDirty();
     schedule(true);
     setTab("design");

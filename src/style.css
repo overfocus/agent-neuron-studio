@@ -367,3 +367,8 @@ pre.diff .diff-gap { color: var(--muted); font-style: italic; }
 .markdown .task { color: var(--accent); margin-right: 2px; }
 .md-split { display: flex; flex-direction: column; gap: 8px; }
 .md-split .markdown { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; max-height: 46vh; overflow: auto; }
+
+.stage-note {
+  position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 24px;
+  text-align: center; color: var(--muted); font-size: 13px; pointer-events: none;
+}
