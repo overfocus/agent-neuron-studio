@@ -9,6 +9,7 @@
 // Both end with the kept trace, which the page draws and the trace table lists.
 import { api, type RunStart } from "./api.ts";
 import { describeEvent } from "./stage.ts";
+import { follow } from "./follow.ts";
 import type { TraceEvent } from "./types.ts";
 
 export interface RunEls {
@@ -46,7 +47,8 @@ export interface RunHooks {
 const LOG_MAX = 400;
 
 export class RunView {
-  private source: EventSource | null = null;
+  /** Closes the stream being followed. */
+  private source: (() => void) | null = null;
   private cliRun: string | null = null;
   private network: { path: string; dir: string } | null = null;
   private events: TraceEvent[] = [];
@@ -173,76 +175,42 @@ export class RunView {
     this.state("stopping…");
   }
 
-  private follow(url: string, mode: "mcp" | "cli"): void {
-    const src = new EventSource(url);
-    this.source = src;
-    src.addEventListener("state", (m) => {
-      const state = JSON.parse((m as MessageEvent).data) as { events_so_far?: TraceEvent[]; status?: string };
-      const sofar = state.events_so_far ?? [];
-      // The engine reports a running job's list whole, at most once a second:
-      // log the ones that are new since the last report.
-      for (const ev of sofar.slice(this.logged)) this.line(`${ev.t} ms  ${describeEvent(ev)}`);
-      this.logged = sofar.length;
-      this.events = sofar;
-      this.hooks.onLive(sofar);
-      this.state(`running: ${sofar.length} events`);
+  private follow(url: string, _mode: "mcp" | "cli"): void {
+    this.source = follow(url, {
+      log: (line) => this.line(line),
+      events: (fresh, all) => {
+        this.events = all;
+        for (const ev of fresh) this.line(`${ev.t} ms  ${describeEvent(ev)}`);
+        this.logged = all.length;
+        this.hooks.onLive(all);
+        this.state(`running: ${all.length} events`);
+      },
+      desk: (desk, people) => {
+        this.hooks.onDesk(desk, people);
+        this.line(`the desk is open: ${desk.replace(/token=[0-9a-f]{16,}/, "token=…")}`);
+        this.state("a person is answering at the desk");
+      },
+      done: (all, done) => {
+        this.events = all;
+        this.logged = all.length;
+        this.els.stop.disabled = true;
+        this.cliRun = null;
+        this.source = null;
+        const trouble = done.status && done.status !== "done" ? done.status : done.code ? `exit ${done.code}` : "";
+        const note = `${all.length} events${trouble ? ` · ${trouble}` : ""}${done.trace_path ? ` · trace ${done.trace_path}` : ""}`;
+        this.line(`finished: ${note}${done.reason ?? done.error ? ` — ${done.reason ?? done.error}` : ""}`);
+        this.state(`done: ${note}`, !!trouble);
+        this.hooks.onDone(all, note, !!trouble);
+      },
+      error: (message) => {
+        this.source = null;
+        this.state(message, true);
+      },
     });
-    src.addEventListener("log", (m) => this.line(JSON.parse((m as MessageEvent).data).line as string));
-    src.addEventListener("events", (m) => {
-      const { events } = JSON.parse((m as MessageEvent).data) as { events: TraceEvent[] };
-      this.events = this.events.concat(events);
-      for (const ev of events) this.line(`${ev.t} ms  ${describeEvent(ev)}`);
-      this.logged = this.events.length;
-      this.hooks.onLive(this.events);
-      this.state(`running: ${this.events.length} events`);
-    });
-    src.addEventListener("desk", (m) => {
-      const { url: desk, people } = JSON.parse((m as MessageEvent).data) as { url: string; people: unknown[] };
-      this.hooks.onDesk(desk, (people ?? []) as never);
-      this.line(`the desk is open: ${desk.replace(/token=[0-9a-f]{16,}/, "token=…")}`);
-      this.state("a person is answering at the desk");
-    });
-    src.addEventListener("done", (m) => {
-      const done = JSON.parse((m as MessageEvent).data) as {
-        status?: string;
-        code?: number | null;
-        reason?: string;
-        error?: string;
-        trace_events?: TraceEvent[];
-        trace_path?: string;
-      };
-      const all = done.trace_events ?? this.events;
-      // A run may end between two state reports: the trace carries the events
-      // the log has not seen.
-      for (const ev of all.slice(this.logged)) this.line(`${ev.t} ms  ${describeEvent(ev)}`);
-      this.logged = all.length;
-      this.events = all;
-      this.els.stop.disabled = true;
-      this.cliRun = null;
-      const trouble = done.status && done.status !== "done" ? done.status : done.code ? `exit ${done.code}` : "";
-      const note = `${all.length} events${trouble ? ` · ${trouble}` : ""}${done.trace_path ? ` · trace ${done.trace_path}` : ""}`;
-      this.line(`finished: ${note}${done.reason ?? done.error ? ` — ${done.reason ?? done.error}` : ""}`);
-      this.state(`done: ${note}`, !!trouble);
-      this.hooks.onDone(all, note, !!trouble);
-      src.close();
-      this.source = null;
-    });
-    src.addEventListener("error", (m) => {
-      const data = (m as MessageEvent).data;
-      if (!data) return;
-      const { message } = JSON.parse(data) as { message: string };
-      this.state(message, true);
-      src.close();
-      this.source = null;
-    });
-    src.onerror = () => {
-      // A closed stream after a finished run is normal; a broken one says so.
-      if (src.readyState === EventSource.CLOSED) this.state("the stream closed", true);
-    };
   }
 
   private closeStream(): void {
-    this.source?.close();
+    this.source?.();
     this.source = null;
     this.els.stop.disabled = true;
     this.cliRun = null;

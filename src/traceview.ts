@@ -53,7 +53,11 @@ export class TraceView {
 
   private async load(): Promise<void> {
     const ref = window.prompt("A trace file, as root:path (a run's trace is under <root>:.studio/runs/…)", "");
-    if (!ref) return;
+    if (ref) await this.loadRef(ref);
+  }
+
+  /** Read a trace file (root:relative) into the table, and replay it on the stage. */
+  async loadRef(ref: string): Promise<void> {
     try {
       const body = await api.trace(ref);
       if (body.isError || !body.body.events) {

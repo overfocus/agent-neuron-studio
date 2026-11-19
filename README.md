@@ -54,7 +54,24 @@ on disk since it was read.
 `ENGINE` records the agent-neuron commit `npm run check` last passed on
 (`npm run pin` writes it). It is a record, not a requirement.
 
-## The four views
+## The views
+
+**Jobs.** A dashboard for a repo of jobs: any root that holds a `studio.json`
+(agent-neuron-kftcda's `npm run studio` opens the studio on it, at
+`?view=jobs`). The manifest names where the jobs are (`jobs/<name>/<name>.network.json`),
+where a run's files land, the repo's own runner command (`{job}`, `{inputs}`,
+`{out}`, `{stream}` filled in) and its model modes. Each job is a card: its
+README's title and first paragraph, badges from the engine's `describe` (how
+many neurons, `writes` when one declares an `effect`, `asks you` for a `human`
+neuron), its inputs files, the mode, Run, and its last runs (what each
+answered, its model calls and cost from `<prefix>.costs.jsonl`, its trace and
+result). A job with effects shows its README's Effects paragraph and asks
+again before it runs. A run goes through the repo's runner, never the engine
+directly, and is followed like a command-line run: the log on the card, the
+network lit up on the right, the desk when a person is asked. A reloaded page
+picks up the runs still going; a job's run lives a day and an hour (a join may
+wait a day on a person), and Stop ends it sooner.
+
 
 **Design.** The file as a form: the network's own fields (`name`,
 `description`, `entry`, `exit`, `budget`, `ground`), every neuron with its
