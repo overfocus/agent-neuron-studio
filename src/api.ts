@@ -53,6 +53,41 @@ export interface RunStart {
   stream_path?: string;
 }
 
+export interface JobRunSummary {
+  id: string;
+  at: string;
+  ok: boolean | null;
+  said: string;
+  answers: number;
+  failures: number;
+  usd: number | null;
+  calls: number;
+  trace: string | null;
+  result: string;
+}
+
+export interface JobInfo {
+  root: string;
+  name: string;
+  network: string;
+  title: string;
+  summary: string;
+  effects: string | null;
+  inputs: string[];
+  readme: string | null;
+  form: boolean;
+  runs: JobRunSummary[];
+}
+
+export interface JobRoot {
+  root: string;
+  label: string;
+  modes: string[];
+  jobs: JobInfo[];
+  /** Runs the studio started that have not ended (a reloaded page follows them again). */
+  live: { run_id: string; job: string; started: string }[];
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -90,6 +125,11 @@ export const api = {
   cliRun: (body: Record<string, unknown>) => call<RunStart>("/api/cli-run", send("POST", body)),
   kill: (id: string) => call<{ stopped: string }>(`/api/cli-runs/${id}/kill`, send("POST", {})),
   cliTrace: (id: string) => call<{ isError: boolean; body: { events?: TraceEvent[] } }>(`/api/cli-runs/${id}/trace`),
+  jobList: () => call<{ roots: JobRoot[] }>("/api/job-list"),
+  jobForm: (body: { root: string; job: string; with?: Record<string, unknown> }) =>
+    call<{ form: import("./jobform.ts").Form | null; models?: import("./jobform.ts").Models }>("/api/job-form", send("POST", body)),
+  jobRun: (body: { root: string; job: string; inputs?: string; text?: string; mode?: string; picks?: Record<string, { channel: string; model: string }> }) =>
+    call<RunStart & { command?: string }>("/api/job-run", send("POST", body)),
   trace: (path: string) => call<{ isError: boolean; body: { events?: TraceEvent[]; error?: string } }>(`/api/trace?path=${q(path)}`),
 };
 

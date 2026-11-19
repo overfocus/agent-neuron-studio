@@ -22,6 +22,10 @@
 //   GET  /api/cli-runs/:id/stream  SSE: log, desk, events…, then done
 //   POST /api/cli-runs/:id/kill
 //   GET  /api/trace?path=root:rel  read_trace
+//   GET  /api/job-list             the jobs of every root with a studio.json (bridge/jobs.ts), with their last runs
+//   POST /api/job-form             {root, job, with?} -> {form}: the repo's form command (choices filled)
+//   POST /api/job-run              {root, job, inputs?, text?, mode?, picks?} -> {run_id}: the repo's own runner, followed
+//                                  on /api/cli-runs/:id/stream like a command-line run
 //
 // A network with `human` neurons is refused by the engine's MCP surface (the
 // desk belongs to the person, not to a tool call), so the studio starts those
@@ -33,6 +37,7 @@ import { mkdir, readFile, readdir, rm, unlink, writeFile } from "node:fs/promise
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { McpClient, type Notification } from "./mcp-client.ts";
+import { cleanPicks, formCommand, jobCommand, listJobs, readManifest } from "./jobs.ts";
 import { editable, PathError, READ_CAP, resolveInRoot, rootsFrom, rootsInfo, sizeOf, type Root } from "./paths.ts";
 
 export interface StudioOptions {
@@ -75,6 +80,8 @@ interface CliRun {
   read: number;
   ended: boolean;
   code: number | null;
+  /** A job's run (POST /api/job-run): which job, from which root. */
+  job?: { root: string; name: string; started: string };
 }
 
 export function createStudio(opts: StudioOptions) {
@@ -379,13 +386,28 @@ export function createStudio(opts: StudioOptions) {
       if (typeof value === "number" || (typeof value === "string" && value)) args.push(`--${flag.replace("_", "-")}`, String(value));
     }
     const child = spawn(opts.engine, args, { cwd: root.dir, stdio: ["ignore", "pipe", "pipe"] });
+    // A run left behind would hold its desk and its processes, so every
+    // command-line run has a lifetime: the one the page asked for, or a
+    // quarter of an hour. The page's Stop button ends one sooner.
+    const timeout = typeof body.timeout_ms === "number" && body.timeout_ms > 0 ? body.timeout_ms : 15 * 60 * 1000;
+    track(id, child, root.dir, { streamPath, tracePath, resultPath }, timeout, "the engine");
+    return { run_id: id, stream_path: streamPath, trace_path: tracePath, result_path: resultPath };
+  }
+
+  /** Keep a started child's log, desk and exit, for the stream to follow. */
+  function track(
+    id: string,
+    child: ChildProcess,
+    dir: string,
+    files: { streamPath: string; tracePath: string; resultPath: string },
+    lifetime: number,
+    what: string,
+  ) {
     const run: CliRun = {
       id,
       child,
-      dir: root.dir,
-      streamPath,
-      tracePath,
-      resultPath,
+      dir,
+      ...files,
       people: [],
       lines: [],
       events: [],
@@ -410,24 +432,112 @@ export function createStudio(opts: StudioOptions) {
     const byLine = (chunk: Buffer) => {
       for (const line of chunk.toString("utf8").split("\n")) if (line.trim()) note(line);
     };
-    child.stderr.on("data", byLine);
-    child.stdout.on("data", byLine);
+    child.stderr?.on("data", byLine);
+    child.stdout?.on("data", byLine);
     child.on("exit", (code) => {
       run.ended = true;
       run.code = code;
     });
     child.on("error", (e) => {
-      note(`cannot start the engine: ${e.message}`);
+      note(`cannot start ${what}: ${e.message}`);
       run.ended = true;
       run.code = -1;
     });
     runs.set(id, run);
-    // A run left behind would hold its desk and its processes, so every
-    // command-line run has a lifetime: the one the page asked for, or a
-    // quarter of an hour. The page's Stop button ends one sooner.
-    const timeout = typeof body.timeout_ms === "number" && body.timeout_ms > 0 ? body.timeout_ms : 15 * 60 * 1000;
-    setTimeout(() => kill(id), timeout).unref();
-    return { run_id: id, stream_path: streamPath, trace_path: tracePath, result_path: resultPath };
+    setTimeout(() => kill(id), lifetime).unref();
+  }
+
+  // -- Jobs: a repo's own runner, from its studio.json ---------------------
+
+  async function jobList() {
+    const out = [];
+    for (const root of roots) {
+      if (!existsSync(root.dir)) continue;
+      const manifest = await readManifest(root);
+      if (!manifest) continue;
+      const jobs = await listJobs(root, manifest);
+      const live = [...runs.values()].filter((r) => !r.ended && r.job && r.job.root === root.id).map((r) => ({ run_id: r.id, job: r.job!.name, started: r.job!.started }));
+      out.push({ root: root.id, label: root.label, modes: manifest.modes?.values ?? [], jobs, live });
+    }
+    return { roots: out };
+  }
+
+  /** A job's form, from the repo's own command (choices it computes: sites, branches). */
+  async function jobForm(body: Record<string, unknown>) {
+    const root = roots.find((r) => r.id === body.root);
+    if (!root) throw new HttpError(400, `no workspace root "${String(body.root)}"`);
+    const manifest = await readManifest(root);
+    if (!manifest?.form) throw new HttpError(400, `${root.id} has no form command in its studio.json`);
+    const values = body.with && typeof body.with === "object" ? (body.with as Record<string, unknown>) : {};
+    let command: string[];
+    try {
+      command = formCommand(manifest, String(body.job ?? ""), values);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    const out = await new Promise<{ code: number | null; stdout: string; stderr: string }>((done) => {
+      const child = spawn(command[0], command.slice(1), { cwd: root.dir, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout?.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
+      child.stderr?.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
+      const timer = setTimeout(() => child.kill("SIGKILL"), 15000);
+      child.on("close", (code) => (clearTimeout(timer), done({ code, stdout, stderr })));
+      child.on("error", (e) => (clearTimeout(timer), done({ code: -1, stdout: "", stderr: e.message })));
+    });
+    if (out.code !== 0) throw new HttpError(502, `the form command failed: ${out.stderr.trim().split("\n").pop() ?? out.code}`);
+    try {
+      return JSON.parse(out.stdout) as unknown;
+    } catch {
+      throw new HttpError(502, "the form command did not answer JSON");
+    }
+  }
+
+  async function jobRun(body: Record<string, unknown>) {
+    const root = roots.find((r) => r.id === body.root);
+    if (!root) throw new HttpError(400, `no workspace root "${String(body.root)}"`);
+    const manifest = await readManifest(root);
+    if (!manifest) throw new HttpError(400, `${root.id} has no studio.json: it is not a repo of jobs`);
+    const job = String(body.job ?? "");
+    const known = (await listJobs(root, manifest, 0)).find((j) => j.name === job);
+    if (!known) throw new HttpError(404, `${root.id} has no job "${job}"`);
+    const id = randomBytes(6).toString("hex");
+    const runDir = path.join(root.dir, ".studio", "runs");
+    await mkdir(runDir, { recursive: true });
+    // The inputs: one of the job's own lists, or the text the page sent (kept beside the studio's other scratch).
+    let inputs: string;
+    if (typeof body.text === "string" && body.text.trim()) {
+      const lines = parseInputs(body.text);
+      if (!lines.length) throw new HttpError(400, "a run needs at least one input");
+      inputs = path.join(runDir, `${id}.inputs.jsonl`);
+      await writeFile(inputs, lines.map((l) => JSON.stringify(l)).join("\n") + "\n", "utf8");
+    } else {
+      const ref = typeof body.inputs === "string" && body.inputs ? body.inputs : known.inputs[0];
+      if (!ref || !known.inputs.includes(ref)) throw new HttpError(400, `pick one of ${job}'s inputs files`);
+      inputs = resolveInRoot(roots, ref).abs;
+    }
+    const prefix = `${new Date().toISOString().replace(/[:.]/g, "-")}-${job}`;
+    const out = `${manifest.runs}/${prefix}`;
+    const streamPath = path.join(runDir, `${id}.stream.jsonl`);
+    const mode = typeof body.mode === "string" && body.mode ? body.mode : undefined;
+    let command: string[];
+    try {
+      // The run's own model per neuron, kept beside its other scratch.
+      const picks = cleanPicks(body.picks);
+      let picksFile: string | undefined;
+      if (picks) {
+        picksFile = path.join(runDir, `${id}.picks.json`);
+        await writeFile(picksFile, JSON.stringify(picks, null, 2) + "\n", "utf8");
+      }
+      command = jobCommand(manifest, { job, inputs, out, stream: streamPath }, mode, picksFile);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    const child = spawn(command[0], command.slice(1), { cwd: root.dir, stdio: ["ignore", "pipe", "pipe"] });
+    // A job may wait a day on a person (decision 0024): its lifetime is a day and an hour, and Stop ends it sooner.
+    track(id, child, root.dir, { streamPath, tracePath: path.join(root.dir, `${out}.trace.jsonl`), resultPath: path.join(root.dir, `${out}.result.json`) }, 25 * 3600 * 1000, `${job}'s runner`);
+    runs.get(id)!.job = { root: root.id, name: job, started: new Date().toISOString() };
+    return { run_id: id, stream_path: streamPath, trace_path: `${root.id}:${out}.trace.jsonl`, result_path: `${root.id}:${out}.result.json`, command: command.join(" ") };
   }
 
   async function cliEvents(run: CliRun) {
@@ -636,6 +746,9 @@ export function createStudio(opts: StudioOptions) {
     if (req.method === "POST" && url.pathname === "/api/describe") return json(res, 200, await describe(body)), true;
     if (req.method === "POST" && url.pathname === "/api/run") return json(res, 200, await run(body)), true;
     if (req.method === "POST" && url.pathname === "/api/cli-run") return json(res, 200, await cliRun(body)), true;
+    if (req.method === "GET" && url.pathname === "/api/job-list") return json(res, 200, await jobList()), true;
+    if (req.method === "POST" && url.pathname === "/api/job-run") return json(res, 200, await jobRun(body)), true;
+    if (req.method === "POST" && url.pathname === "/api/job-form") return json(res, 200, await jobForm(body)), true;
     const cliTraceMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/trace$/);
     if (req.method === "GET" && cliTraceMatch) return json(res, 200, await cliTrace(cliTraceMatch[1])), true;
     const killMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/kill$/);

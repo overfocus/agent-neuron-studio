@@ -28,6 +28,7 @@
 </header>
 
 <nav id="tabs" role="tablist" aria-label="Views">
+  <button type="button" role="tab" data-tab="jobs" aria-selected="false">Jobs</button>
   <button type="button" role="tab" data-tab="design" aria-selected="true">Design</button>
   <button type="button" role="tab" data-tab="run">Run</button>
   <button type="button" role="tab" data-tab="trace">Trace</button>
@@ -48,6 +49,7 @@
   </aside>
 
   <section id="middle">
+    <div id="view-jobs" class="view" role="tabpanel" hidden aria-label="Jobs"></div>
     <div id="view-design" class="view" role="tabpanel">
       <div id="form"></div>
     </div>

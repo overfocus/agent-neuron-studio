@@ -9,6 +9,7 @@ import "./style.css";
 import { api, networkOf, type FileBody } from "./api.ts";
 import { DesignView } from "./design.ts";
 import { RunView } from "./runview.ts";
+import { JobsView } from "./jobsview.ts";
 import { Stage, describeEvent } from "./stage.ts";
 import { TraceView } from "./traceview.ts";
 import { RunFileEditor, type RunFileKind } from "./runfiles.ts";
@@ -135,6 +136,31 @@ const run = new RunView(
     },
   },
 );
+
+const jobs = new JobsView($("#view-jobs"), {
+  show: (net) => {
+    stageNote.hidden = true;
+    stage.show(net);
+  },
+  beginLive: () => {
+    running = true;
+    stage.beginLive();
+  },
+  live: (events) => stage.live(events),
+  finish: (events, note, trouble) => {
+    running = false;
+    if (events.length) {
+      stage.finish(events);
+      trace.setEvents(events, note);
+    }
+    if (trouble) stage.forget();
+  },
+  desk: (url, people) => showDesk(url, people),
+  openFile: (path) => void open(path),
+  // The trace's events in the table, replayed on the stage (the replay hook shows Design; the table is what was asked for).
+  openTrace: (path) => void trace.loadRef(path).then(() => setTab("trace")),
+  status,
+});
 
 const tree = new Tree(rootsEl, $<HTMLInputElement>("#filter"), $("#tree-mode"), {
   open: (path) => void open(path),
@@ -385,9 +411,10 @@ function setTab(name: string): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>("#tabs [data-tab]")) {
     button.setAttribute("aria-selected", String(button.dataset.tab === name));
   }
-  for (const view of ["design", "run", "trace"]) $(`#view-${view}`).hidden = view !== name;
+  for (const view of ["jobs", "design", "run", "trace"]) $(`#view-${view}`).hidden = view !== name;
   $("#view-desk").hidden = name !== "desk";
   document.body.classList.toggle("at-desk", name === "desk");
+  if (name === "jobs") history.replaceState(null, "", "?view=jobs");
   if (name === "desk" && !deskFrame.src) deskState.textContent = "no run has opened a desk yet: a network with a human neuron opens one when it runs on the command line";
 }
 
@@ -418,9 +445,15 @@ async function start(): Promise<void> {
     engineTag.textContent = workspace.engine.commit ? `engine ${workspace.engine.commit.slice(0, 7)}` : "engine";
     engineTag.title = workspace.engine.text || workspace.engine.path;
     await tree.load(workspace);
-    status("ready — pick a network on the left");
     design.render();
-    setTab("design");
+    await jobs.load();
+    // `?view=jobs` (what `npm run studio` opens), or a workspace with jobs and nothing asked for: the dashboard.
+    const params = new URLSearchParams(location.search);
+    const wantJobs = params.get("view") === "jobs" || (!params.get("open") && jobs.count > 0);
+    setTab(wantJobs ? "jobs" : "design");
+    const asked = params.get("open");
+    if (asked && !wantJobs) void open(asked);
+    status(wantJobs ? `ready — ${jobs.count} jobs` : "ready — pick a network on the left");
   } catch (e) {
     status(`the bridge is not answering: ${(e as Error).message}`, true);
   }
@@ -429,4 +462,4 @@ async function start(): Promise<void> {
 void start();
 
 // Dev only: handles for a browser check.
-if (import.meta.env.DEV) Object.assign(window, { __studio: { design, stage, trace, run, tree, api } });
+if (import.meta.env.DEV) Object.assign(window, { __studio: { design, stage, trace, run, tree, api, jobs } });
