@@ -3,7 +3,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { jobCommand, listJobs, oneLine, readManifest, readmeParts, stampTime } from "../bridge/jobs.ts";
+import { cleanPicks, jobCommand, listJobs, oneLine, readManifest, readmeParts, stampTime } from "../bridge/jobs.ts";
 
 const dir = mkdtempSync(path.join(tmpdir(), "studio-jobs-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -13,7 +13,7 @@ const w = (rel: string, text: string) => {
 };
 const root = { id: "work", label: "work", dir };
 
-w("studio.json", JSON.stringify({ version: 0, jobs: "jobs", runs: "runs", run: ["node", "run.mjs", "{job}", "{inputs}", "--out", "{out}", "--stream", "{stream}"], modes: { flag: "--mode", values: ["cheap", "best"] } }));
+w("studio.json", JSON.stringify({ version: 0, jobs: "jobs", runs: "runs", run: ["node", "run.mjs", "{job}", "{inputs}", "--out", "{out}", "--stream", "{stream}"], modes: { flag: "--mode", values: ["cheap", "best"] }, picks: { flag: "--picks" } }));
 w("jobs/greet/greet.network.json", "{}");
 w("jobs/greet/inputs.jsonl", '{"at":0}\n');
 w("jobs/greet/two.jsonl", '{"at":0}\n');
@@ -55,6 +55,15 @@ describe("jobs", () => {
     expect(jobCommand(m, { job: "greet", inputs: "/i.jsonl", out: "runs/x-greet", stream: "/s.jsonl" }, "best")).toEqual(["node", "run.mjs", "greet", "/i.jsonl", "--out", "runs/x-greet", "--stream", "/s.jsonl", "--mode", "best"]);
     expect(() => jobCommand(m, { job: "greet", inputs: "", out: "", stream: "" }, "rm -rf")).toThrow();
     expect(() => jobCommand(m, { job: "../x", inputs: "", out: "", stream: "" })).toThrow();
+  });
+
+  it("carries a run's model picks as a file the runner is given, in their plain shape only", async () => {
+    const m = (await readManifest(root))!;
+    expect(jobCommand(m, { job: "greet", inputs: "/i", out: "runs/x", stream: "/s" }, undefined, "/p.json").slice(-2)).toEqual(["--picks", "/p.json"]);
+    expect(cleanPicks({ "review.final": { channel: "c", model: "m" } })).toEqual({ "review.final": { channel: "c", model: "m" } });
+    expect(cleanPicks({})).toBeNull();
+    expect(() => cleanPicks({ "../x": { channel: "c", model: "m" } })).toThrow();
+    expect(() => cleanPicks({ fix: { channel: "c" } })).toThrow();
   });
 
   it("small helpers", () => {

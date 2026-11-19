@@ -24,7 +24,7 @@
 //   GET  /api/trace?path=root:rel  read_trace
 //   GET  /api/job-list             the jobs of every root with a studio.json (bridge/jobs.ts), with their last runs
 //   POST /api/job-form             {root, job, with?} -> {form}: the repo's form command (choices filled)
-//   POST /api/job-run              {root, job, inputs?, text?, mode?} -> {run_id}: the repo's own runner, followed
+//   POST /api/job-run              {root, job, inputs?, text?, mode?, picks?} -> {run_id}: the repo's own runner, followed
 //                                  on /api/cli-runs/:id/stream like a command-line run
 //
 // A network with `human` neurons is refused by the engine's MCP surface (the
@@ -37,7 +37,7 @@ import { mkdir, readFile, readdir, rm, unlink, writeFile } from "node:fs/promise
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { McpClient, type Notification } from "./mcp-client.ts";
-import { formCommand, jobCommand, listJobs, readManifest } from "./jobs.ts";
+import { cleanPicks, formCommand, jobCommand, listJobs, readManifest } from "./jobs.ts";
 import { editable, PathError, READ_CAP, resolveInRoot, rootsFrom, rootsInfo, sizeOf, type Root } from "./paths.ts";
 
 export interface StudioOptions {
@@ -522,7 +522,14 @@ export function createStudio(opts: StudioOptions) {
     const mode = typeof body.mode === "string" && body.mode ? body.mode : undefined;
     let command: string[];
     try {
-      command = jobCommand(manifest, { job, inputs, out, stream: streamPath }, mode);
+      // The run's own model per neuron, kept beside its other scratch.
+      const picks = cleanPicks(body.picks);
+      let picksFile: string | undefined;
+      if (picks) {
+        picksFile = path.join(runDir, `${id}.picks.json`);
+        await writeFile(picksFile, JSON.stringify(picks, null, 2) + "\n", "utf8");
+      }
+      command = jobCommand(manifest, { job, inputs, out, stream: streamPath }, mode, picksFile);
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }

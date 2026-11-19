@@ -5,7 +5,7 @@
 // never the engine directly, and the network on the right lights up as it runs.
 import { api, type JobInfo, type JobRoot, type JobRunSummary } from "./api.ts";
 import { follow } from "./follow.ts";
-import { JobForm } from "./jobform.ts";
+import { JobForm, type Picks } from "./jobform.ts";
 import { describeEvent } from "./stage.ts";
 import type { NetworkDesc, TraceEvent } from "./types.ts";
 
@@ -219,9 +219,9 @@ export class JobsView {
       if (form) return;
       formFields.replaceChildren(el("p", "muted small", "asking the repo for the form…"));
       try {
-        const got = (await api.jobForm({ root: job.root, job: job.name })).form;
-        if (!got) throw new Error("this job has no form");
-        form = new JobForm(formFields, got, job, (f) => (formRun.disabled = this.live.has(key) || f.result().errors.length > 0));
+        const answer = await api.jobForm({ root: job.root, job: job.name });
+        if (!answer.form) throw new Error("this job has no form");
+        form = new JobForm(formFields, answer.form, job, (f) => (formRun.disabled = this.live.has(key) || f.result().errors.length > 0), answer.models ?? null);
       } catch (e) {
         formFields.replaceChildren(el("p", "error", (e as Error).message));
       }
@@ -235,7 +235,7 @@ export class JobsView {
     // A job that writes says so before it runs: its README's Effects paragraph, and a second click.
     const confirm = el("div", "job-confirm");
     confirm.hidden = true;
-    const go = (what: { inputs?: string; text?: string }) => {
+    const go = (what: { inputs?: string; text?: string; picks?: Picks }) => {
       // The engine's word (neurons that declare an effect) or the README's: either one asks first.
       const writes = (this.described.get(key)?.neurons ?? []).filter((n) => n.effect).map((n) => n.id);
       const says = job.effects && !/^\*\*No effects?/i.test(job.effects) ? job.effects : null;
@@ -264,7 +264,7 @@ export class JobsView {
       if (errors.length) return;
       form.remember();
       formBox.hidden = true;
-      go({ text: lines.map((l) => JSON.stringify(l)).join("\n") });
+      go({ text: lines.map((l) => JSON.stringify(l)).join("\n"), picks: Object.keys(form.chosen).length ? form.chosen : undefined });
     };
     run.onclick = () => {
       if (inputs.value === FORM) return void openForm();
@@ -356,7 +356,7 @@ export class JobsView {
 
   // -- Running -----------------------------------------------------------------
 
-  private async start(key: string, what: { inputs?: string; text?: string }, mode: string): Promise<void> {
+  private async start(key: string, what: { inputs?: string; text?: string; picks?: Picks }, mode: string): Promise<void> {
     const found = this.job(key);
     if (!found || this.live.has(key)) return;
     this.select(key);

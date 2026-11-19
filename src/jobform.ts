@@ -34,6 +34,31 @@ export interface Form {
 
 export type Values = Record<string, unknown>;
 
+export interface ModelChoice {
+  channel: string;
+  model: string;
+  label?: string;
+  dataClassMax?: string;
+}
+
+/** The job's model neurons and what each may run on instead of its role's model (the repo's form command). */
+export interface Models {
+  mode: string;
+  offer: ModelChoice[];
+  neurons: {
+    key: string;
+    id: string;
+    network: string;
+    role: string;
+    description: string;
+    defaults: Record<string, { channel: string; model: string } | null>;
+  }[];
+}
+
+export type Picks = Record<string, { channel: string; model: string }>;
+
+const pickId = (c: { channel: string; model: string }) => `${c.channel}|${c.model}`;
+
 /** A branch-safe name from a sentence: its first words, lower case, joined by hyphens. */
 export function slugify(text: string, words = 5): string {
   return text
@@ -136,17 +161,27 @@ export class JobForm {
   private problems = el("p", "form-problems");
   private storeKey: string;
 
+  /** This run's model per neuron: only the ones changed from their role's model. */
+  chosen: Picks = {};
+
   constructor(
     private host: HTMLElement,
     private form: Form,
     private job: { root: string; name: string },
     /** Called after every change, with the form (also while it is first drawn). */
     private changed: (form: JobForm) => void,
+    private models: Models | null = null,
   ) {
     this.storeKey = `studio.form.${job.root}/${job.name}`;
     this.rest = structuredClone(form.rest);
     // Last time's values, so a second run of the same job starts where the first left off.
     const last = remembered(this.storeKey);
+    const lastPicks = remembered(`${this.storeKey}.picks`) as Picks;
+    // A remembered pick the repo no longer offers, or for a neuron it no longer has, is dropped.
+    for (const n of models?.neurons ?? []) {
+      const p = lastPicks[n.key];
+      if (p && models!.offer.some((o) => pickId(o) === pickId(p))) this.chosen[n.key] = p;
+    }
     for (const f of form.fields) {
       if (last[f.key] !== undefined) this.values[f.key] = last[f.key];
       else if (f.default !== undefined) this.values[f.key] = f.type === "list" && Array.isArray(f.default) ? f.default.join("\n") : f.default;
@@ -165,6 +200,7 @@ export class JobForm {
   remember(): void {
     try {
       localStorage.setItem(this.storeKey, JSON.stringify(this.values));
+      localStorage.setItem(`${this.storeKey}.picks`, JSON.stringify(this.chosen));
     } catch {
       /* private window: nothing kept */
     }
@@ -196,10 +232,61 @@ export class JobForm {
       more.append(sum, el("p", "muted small", "From the job's own example line: the site's conventions, rules files and templates. They are the example site's; check them when you pick another site."), ta);
       this.host.append(more);
     }
+    if (this.models?.neurons.length) this.host.append(this.modelsBox(this.models));
     const show = el("details", "form-lines");
     show.append(el("summary", undefined, "What will run"), this.preview);
     this.host.append(this.problems, show);
     this.update();
+  }
+
+  /** One select per model neuron: its role's model (in each mode), or one of the models the repo offers. */
+  private modelsBox(models: Models): HTMLElement {
+    const box = el("details", "form-models");
+    const count = () => Object.keys(this.chosen).length;
+    const sum = el("summary");
+    const title = () => (sum.textContent = `Models — ${models.neurons.length} model step${models.neurons.length === 1 ? "" : "s"}${count() ? `, ${count()} changed` : ", each on its role's model"}`);
+    title();
+    box.open = count() > 0;
+    box.append(sum, el("p", "muted small", "A pick changes the model for this run only, never where a payload may go: a step that reads private material is still refused by a cloud model."));
+    const name = (c: { channel: string; model: string } | null) => (c ? models.offer.find((o) => pickId(o) === pickId(c))?.label ?? c.model : "none");
+    let network = "";
+    for (const n of models.neurons) {
+      if (models.neurons.some((m) => m.network !== n.network) && n.network !== network) {
+        network = n.network;
+        box.append(el("h5", "form-models-net", n.network.replace(/\.network\.json$/, "")));
+      }
+      const row = el("div", "form-model");
+      const label = el("label", undefined, n.id);
+      label.htmlFor = `m-${this.job.name}-${n.key}`;
+      label.title = n.description;
+      if (n.role !== n.id) label.append(el("span", "muted small", ` ${n.role}`));
+      const sel = el("select");
+      sel.id = `m-${this.job.name}-${n.key}`;
+      // The role's model in the repo's default mode, short; every mode's in the tooltip (the mode picker changes it).
+      const short = (c: { channel: string; model: string } | null) => name(c).replace(/\s*\(.*\)$/, "");
+      const def = el("option", undefined, `default: ${short(n.defaults[models.mode] ?? null)}`);
+      def.value = "";
+      sel.title = `${n.role}'s model: ${Object.entries(n.defaults).map(([m, c]) => `${m} ${name(c)}`).join(", ")}`;
+      sel.append(def);
+      for (const o of models.offer) {
+        const opt = el("option", undefined, o.label ?? `${o.model} (${o.channel})`);
+        opt.value = pickId(o);
+        sel.append(opt);
+      }
+      sel.value = this.chosen[n.key] ? pickId(this.chosen[n.key]) : "";
+      sel.classList.toggle("changed", !!sel.value);
+      sel.onchange = () => {
+        const o = models.offer.find((x) => pickId(x) === sel.value);
+        if (o) this.chosen[n.key] = { channel: o.channel, model: o.model };
+        else delete this.chosen[n.key];
+        sel.classList.toggle("changed", !!o);
+        title();
+        this.changed(this);
+      };
+      row.append(label, sel);
+      box.append(row);
+    }
+    return box;
   }
 
   private field(f: Field): HTMLElement {

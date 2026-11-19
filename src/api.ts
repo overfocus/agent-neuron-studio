@@ -127,8 +127,8 @@ export const api = {
   cliTrace: (id: string) => call<{ isError: boolean; body: { events?: TraceEvent[] } }>(`/api/cli-runs/${id}/trace`),
   jobList: () => call<{ roots: JobRoot[] }>("/api/job-list"),
   jobForm: (body: { root: string; job: string; with?: Record<string, unknown> }) =>
-    call<{ form: import("./jobform.ts").Form | null }>("/api/job-form", send("POST", body)),
-  jobRun: (body: { root: string; job: string; inputs?: string; text?: string; mode?: string }) =>
+    call<{ form: import("./jobform.ts").Form | null; models?: import("./jobform.ts").Models }>("/api/job-form", send("POST", body)),
+  jobRun: (body: { root: string; job: string; inputs?: string; text?: string; mode?: string; picks?: Record<string, { channel: string; model: string }> }) =>
     call<RunStart & { command?: string }>("/api/job-run", send("POST", body)),
   trace: (path: string) => call<{ isError: boolean; body: { events?: TraceEvent[]; error?: string } }>(`/api/trace?path=${q(path)}`),
 };

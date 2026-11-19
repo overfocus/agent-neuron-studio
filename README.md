@@ -76,7 +76,13 @@ its choices computed (sites, branches; a field with `of` is asked again when
 the field it depends on changes), the page builds the input lines (one per
 value of an `each` field) and shows them before they run, the rest of the
 request is editable as JSON, and the last values are kept per job in the
-browser (FORMS in `bridge/jobs.ts` has the field kinds); a job's run lives a day and an hour (a join may
+browser (FORMS in `bridge/jobs.ts` has the field kinds); the form's Models
+section lists the job's model steps (the repo answers them with the form: each
+neuron's key, its role and that role's model in every mode, and the models it
+offers) and lets a run put any of them on another offered model: the page sends
+`picks` ({ key: { channel, model } }), the bridge writes them beside the run's
+scratch and passes the manifest's `picks.flag` with the file; the repo's runner
+decides what a pick may be; a job's run lives a day and an hour (a join may
 wait a day on a person), and Stop ends it sooner.
 
 

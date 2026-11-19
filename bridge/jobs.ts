@@ -30,6 +30,8 @@ export interface Manifest {
   run: string[];
   modes?: { flag: string; values: string[] };
   form?: string[];
+  /** How a run carries its own model per neuron: the runner's flag for a picks file ({ key: { channel, model } }). */
+  picks?: { flag: string };
 }
 
 export interface JobRunSummary {
@@ -85,7 +87,9 @@ export async function readManifest(root: Root): Promise<Manifest | null> {
       ? { flag: m.flag, values: m.values as string[] }
       : undefined;
   const form = Array.isArray(raw.form) && raw.form.length && raw.form.every((a) => typeof a === "string") ? (raw.form as string[]) : undefined;
-  return { jobs, runs, run, modes, form };
+  const p = raw.picks as { flag?: unknown } | undefined;
+  const picks = p && typeof p.flag === "string" ? { flag: p.flag } : undefined;
+  return { jobs, runs, run, modes, form, picks };
 }
 
 /** The README's `# title`, its first paragraph, and the paragraph that starts `**Effects.**`. */
@@ -233,6 +237,7 @@ export function jobCommand(
   manifest: Manifest,
   fill: { job: string; inputs: string; out: string; stream: string },
   mode?: string,
+  picksFile?: string,
 ): string[] {
   if (!SAFE.test(fill.job)) throw new Error(`"${fill.job}" is not a job name`);
   const args = manifest.run.map((a) =>
@@ -241,6 +246,10 @@ export function jobCommand(
   if (mode) {
     if (!manifest.modes || !manifest.modes.values.includes(mode)) throw new Error(`"${mode}" is not one of this repo's modes`);
     args.push(manifest.modes.flag, mode);
+  }
+  if (picksFile) {
+    if (!manifest.picks) throw new Error("this repo's studio.json takes no model picks");
+    args.push(manifest.picks.flag, picksFile);
   }
   return args;
 }
@@ -265,3 +274,20 @@ export function formCommand(manifest: Manifest, job: string, values: Record<stri
  * `each: true` on a list or choices field makes one input line per value; `of` names the field whose change asks
  * the repo for this one's options again.
  */
+
+/**
+ * A run's model picks as the page sent them: { "<neuron key>": { channel, model } }, plain strings only. Which pairs
+ * are allowed is the repo's to say (its runner refuses one off its offer list); this only keeps the shape.
+ */
+export function cleanPicks(raw: unknown): Record<string, { channel: string; model: string }> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const out: Record<string, { channel: string; model: string }> = {};
+  for (const [key, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[A-Za-z0-9_.-]{1,80}$/.test(key)) throw new Error(`"${key}" is not a neuron key`);
+    const c = (v as { channel?: unknown })?.channel;
+    const m = (v as { model?: unknown })?.model;
+    if (typeof c !== "string" || typeof m !== "string" || !c || !m || c.length > 80 || m.length > 120) throw new Error(`${key}: a pick is { channel, model }`);
+    out[key] = { channel: c, model: m };
+  }
+  return Object.keys(out).length ? out : null;
+}
