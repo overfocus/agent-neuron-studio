@@ -69,7 +69,14 @@ result). A job with effects shows its README's Effects paragraph and asks
 again before it runs. A run goes through the repo's runner, never the engine
 directly, and is followed like a command-line run: the log on the card, the
 network lit up on the right, the desk when a person is asked. A reloaded page
-picks up the runs still going; a job's run lives a day and an hour (a join may
+picks up the runs still going;
+a job whose folder holds a `form.json` (and a manifest with a `form`
+command) is filled in field by field: the repo's command answers the form with
+its choices computed (sites, branches; a field with `of` is asked again when
+the field it depends on changes), the page builds the input lines (one per
+value of an `each` field) and shows them before they run, the rest of the
+request is editable as JSON, and the last values are kept per job in the
+browser (FORMS in `bridge/jobs.ts` has the field kinds); a job's run lives a day and an hour (a join may
 wait a day on a person), and Stop ends it sooner.
 
 

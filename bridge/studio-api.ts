@@ -23,6 +23,7 @@
 //   POST /api/cli-runs/:id/kill
 //   GET  /api/trace?path=root:rel  read_trace
 //   GET  /api/job-list             the jobs of every root with a studio.json (bridge/jobs.ts), with their last runs
+//   POST /api/job-form             {root, job, with?} -> {form}: the repo's form command (choices filled)
 //   POST /api/job-run              {root, job, inputs?, text?, mode?} -> {run_id}: the repo's own runner, followed
 //                                  on /api/cli-runs/:id/stream like a command-line run
 //
@@ -36,7 +37,7 @@ import { mkdir, readFile, readdir, rm, unlink, writeFile } from "node:fs/promise
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { McpClient, type Notification } from "./mcp-client.ts";
-import { jobCommand, listJobs, readManifest } from "./jobs.ts";
+import { formCommand, jobCommand, listJobs, readManifest } from "./jobs.ts";
 import { editable, PathError, READ_CAP, resolveInRoot, rootsFrom, rootsInfo, sizeOf, type Root } from "./paths.ts";
 
 export interface StudioOptions {
@@ -461,6 +462,37 @@ export function createStudio(opts: StudioOptions) {
     return { roots: out };
   }
 
+  /** A job's form, from the repo's own command (choices it computes: sites, branches). */
+  async function jobForm(body: Record<string, unknown>) {
+    const root = roots.find((r) => r.id === body.root);
+    if (!root) throw new HttpError(400, `no workspace root "${String(body.root)}"`);
+    const manifest = await readManifest(root);
+    if (!manifest?.form) throw new HttpError(400, `${root.id} has no form command in its studio.json`);
+    const values = body.with && typeof body.with === "object" ? (body.with as Record<string, unknown>) : {};
+    let command: string[];
+    try {
+      command = formCommand(manifest, String(body.job ?? ""), values);
+    } catch (e) {
+      throw new HttpError(400, (e as Error).message);
+    }
+    const out = await new Promise<{ code: number | null; stdout: string; stderr: string }>((done) => {
+      const child = spawn(command[0], command.slice(1), { cwd: root.dir, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout?.on("data", (c: Buffer) => (stdout += c.toString("utf8")));
+      child.stderr?.on("data", (c: Buffer) => (stderr += c.toString("utf8")));
+      const timer = setTimeout(() => child.kill("SIGKILL"), 15000);
+      child.on("close", (code) => (clearTimeout(timer), done({ code, stdout, stderr })));
+      child.on("error", (e) => (clearTimeout(timer), done({ code: -1, stdout: "", stderr: e.message })));
+    });
+    if (out.code !== 0) throw new HttpError(502, `the form command failed: ${out.stderr.trim().split("\n").pop() ?? out.code}`);
+    try {
+      return JSON.parse(out.stdout) as unknown;
+    } catch {
+      throw new HttpError(502, "the form command did not answer JSON");
+    }
+  }
+
   async function jobRun(body: Record<string, unknown>) {
     const root = roots.find((r) => r.id === body.root);
     if (!root) throw new HttpError(400, `no workspace root "${String(body.root)}"`);
@@ -709,6 +741,7 @@ export function createStudio(opts: StudioOptions) {
     if (req.method === "POST" && url.pathname === "/api/cli-run") return json(res, 200, await cliRun(body)), true;
     if (req.method === "GET" && url.pathname === "/api/job-list") return json(res, 200, await jobList()), true;
     if (req.method === "POST" && url.pathname === "/api/job-run") return json(res, 200, await jobRun(body)), true;
+    if (req.method === "POST" && url.pathname === "/api/job-form") return json(res, 200, await jobForm(body)), true;
     const cliTraceMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/trace$/);
     if (req.method === "GET" && cliTraceMatch) return json(res, 200, await cliTrace(cliTraceMatch[1])), true;
     const killMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/kill$/);

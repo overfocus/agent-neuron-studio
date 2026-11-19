@@ -436,3 +436,25 @@ pre.code-view code { white-space: pre; }
 .job-run .meta { grid-area: meta; color: var(--muted); font-size: 11px; }
 .job-run .acts { grid-area: acts; display: flex; align-items: start; }
 .job-links { display: flex; gap: 4px; margin-top: auto; padding-top: 4px; border-top: 1px solid var(--border); }
+
+/* A job's form */
+.job-form { border: 1px solid rgba(57, 255, 0, 0.35); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; cursor: default; }
+.form-fields { display: flex; flex-direction: column; gap: 10px; }
+.form-about { margin: 0; font-size: 13px; color: var(--muted); }
+.form-field { display: flex; flex-direction: column; gap: 4px; }
+.form-field > label { font-size: 13px; font-weight: 600; }
+.form-field.inline { flex-direction: row; align-items: center; gap: 8px; }
+.form-field.inline > label { font-weight: 400; }
+.form-field .req { color: var(--accent); }
+.form-field select, .form-field input[type="text"], .form-field input[type="number"] { width: 100%; }
+.form-field textarea { font-family: var(--body); font-size: 13.5px; }
+.form-field.type-list textarea { font-family: var(--mono); font-size: 12.5px; }
+.form-help { margin: 0; font-size: 12px; color: var(--muted); }
+.form-ticks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.form-ticks .tick { font-size: 13px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.form-rest summary, .form-lines summary { font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.form-rest textarea { margin-top: 6px; }
+.form-preview { margin: 6px 0 0; padding: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; font-family: var(--mono); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14em; overflow: auto; }
+.form-problems { margin: 0; font-size: 12.5px; color: var(--warn); min-height: 0; }
+.form-problems:empty { display: none; }
+.form-actions { justify-content: flex-start; }

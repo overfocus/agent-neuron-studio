@@ -7,8 +7,12 @@
 //     "jobs": "jobs",                         jobs/<name>/<name>.network.json
 //     "runs": "runs",                         <runs>/<stamp>-<name>.{trace.jsonl,result.json,costs.jsonl}
 //     "run": ["node", "bin/neuron.mjs", "job", "{job}", "{inputs}", "--out", "{out}", "--stream", "{stream}"],
-//     "modes": { "flag": "--mode", "values": ["mixed", "p1-claude"] }
+//     "modes": { "flag": "--mode", "values": ["mixed", "p1-claude"] },
+//     "form": ["node", "bin/neuron.mjs", "form", "{job}", "--with", "{with}"]
 //   }
+//
+// `form` is optional: a job whose folder holds a `form.json` is offered as a form, and the repo's command answers
+// `{ form: { source, about, fields, rest } }` with each field's choices filled (FORMS below).
 //
 // The repo's own runner runs the job (its models, its costs, its marks), never
 // the engine directly: the studio only follows what the runner's engine
@@ -25,6 +29,7 @@ export interface Manifest {
   runs: string;
   run: string[];
   modes?: { flag: string; values: string[] };
+  form?: string[];
 }
 
 export interface JobRunSummary {
@@ -52,6 +57,8 @@ export interface JobInfo {
   effects: string | null;
   inputs: string[];
   readme: string | null;
+  /** Whether the job has a form.json (and the manifest a form command): the page asks for its inputs field by field. */
+  form: boolean;
   runs: JobRunSummary[];
 }
 
@@ -77,7 +84,8 @@ export async function readManifest(root: Root): Promise<Manifest | null> {
     m && typeof m.flag === "string" && Array.isArray(m.values) && m.values.every((v) => typeof v === "string")
       ? { flag: m.flag, values: m.values as string[] }
       : undefined;
-  return { jobs, runs, run, modes };
+  const form = Array.isArray(raw.form) && raw.form.length && raw.form.every((a) => typeof a === "string") ? (raw.form as string[]) : undefined;
+  return { jobs, runs, run, modes, form };
 }
 
 /** The README's `# title`, its first paragraph, and the paragraph that starts `**Effects.**`. */
@@ -213,6 +221,7 @@ export async function listJobs(root: Root, manifest: Manifest, keep = 8): Promis
       effects: parts.effects,
       inputs,
       readme: readme ? `${root.id}:${manifest.jobs}/${name}/README.md` : null,
+      form: !!manifest.form && files.includes("form.json"),
       runs,
     });
   }
@@ -235,3 +244,24 @@ export function jobCommand(
   }
   return args;
 }
+
+/** The repo's form command for one job, with the values typed so far (as JSON). */
+export function formCommand(manifest: Manifest, job: string, values: Record<string, unknown>): string[] {
+  if (!manifest.form) throw new Error("this repo's studio.json has no form command");
+  if (!SAFE.test(job)) throw new Error(`"${job}" is not a job name`);
+  const json = JSON.stringify(values);
+  return manifest.form.map((a) => a.replace(/\{(job|with)\}/g, (_, k: string) => (k === "job" ? job : json)));
+}
+
+/*
+ * FORMS. A job's form.json, as the repo's command hands it to the page:
+ *
+ *   { "source": "request", "about": "…", "fields": [field, …], "rest": { …the example payload less the fields… } }
+ *
+ * A field: { key, label, type, required?, help?, default?, placeholder?, lines?, options?, many?, each?, join?,
+ * of?, from? }. Types: "text" (lines > 1 is a text area), "list" (one per line: an array), "choice" (one of
+ * `options`, or typed), "choices" (ticks: an array, or a string with `join`), "boolean", "number", "slug" (made
+ * from the field `from` names until typed), "include" (keep the example's value of this key, or drop it).
+ * `each: true` on a list or choices field makes one input line per value; `of` names the field whose change asks
+ * the repo for this one's options again.
+ */

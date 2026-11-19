@@ -5,6 +5,7 @@
 // never the engine directly, and the network on the right lights up as it runs.
 import { api, type JobInfo, type JobRoot, type JobRunSummary } from "./api.ts";
 import { follow } from "./follow.ts";
+import { JobForm } from "./jobform.ts";
 import { describeEvent } from "./stage.ts";
 import type { NetworkDesc, TraceEvent } from "./types.ts";
 
@@ -33,6 +34,8 @@ interface Live {
 }
 
 const LINES = 8;
+/** The inputs list's value for "fill in the form". */
+const FORM = "@form";
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -164,16 +167,19 @@ export class JobsView {
     const controls = el("div", "job-controls");
     const inputs = el("select", "job-inputs");
     inputs.setAttribute("aria-label", `${job.name}: inputs`);
+    // A job with a form asks for its inputs field by field; its inputs files stay one pick away.
+    if (job.form) inputs.append(Object.assign(el("option", undefined, "fill in the form"), { value: FORM }));
     for (const ref of job.inputs) {
-      const o = el("option", undefined, ref.split("/").pop());
+      const o = el("option", undefined, job.form ? `file: ${ref.split("/").pop()}` : ref.split("/").pop());
       o.value = ref;
       inputs.append(o);
     }
-    if (!job.inputs.length) inputs.append(el("option", undefined, "no inputs file"));
+    if (!job.inputs.length && !job.form) inputs.append(el("option", undefined, "no inputs file"));
     const edit = el("button", "mini", "edit");
     edit.type = "button";
     edit.title = "open this inputs file in Design";
-    edit.disabled = !job.inputs.length;
+    const syncEdit = () => (edit.hidden = inputs.value === FORM || !job.inputs.length);
+    syncEdit();
     edit.onclick = () => this.hooks.openFile(inputs.value);
     controls.append(inputs, edit);
     let mode: HTMLSelectElement | null = null;
@@ -185,48 +191,90 @@ export class JobsView {
       mode.append(d, ...root.modes.map((m) => Object.assign(el("option", undefined, m), { value: m })));
       controls.append(mode);
     }
-    const run = el("button", "primary job-run", "Run");
+    const run = el("button", "primary job-run", job.form ? "Run…" : "Run");
     run.type = "button";
-    run.disabled = !job.inputs.length;
+    run.disabled = !job.inputs.length && !job.form;
     const stop = el("button", "danger job-stop", "Stop");
     stop.type = "button";
     stop.hidden = true;
     controls.append(run, stop);
     card.append(controls);
 
+    // The form, drawn the first time it is asked for.
+    const formBox = el("div", "job-form");
+    formBox.hidden = true;
+    let form: JobForm | null = null;
+    const formActions = el("div", "run-row form-actions");
+    const formRun = el("button", "primary", "Run");
+    formRun.type = "button";
+    const formClose = el("button", undefined, "Close");
+    formClose.type = "button";
+    formClose.onclick = () => (formBox.hidden = true);
+    formActions.append(formRun, formClose);
+    const formFields = el("div", "form-fields");
+    formBox.append(formFields, formActions);
+    const openForm = async () => {
+      this.select(key);
+      formBox.hidden = false;
+      if (form) return;
+      formFields.replaceChildren(el("p", "muted small", "asking the repo for the form…"));
+      try {
+        const got = (await api.jobForm({ root: job.root, job: job.name })).form;
+        if (!got) throw new Error("this job has no form");
+        form = new JobForm(formFields, got, job, (f) => (formRun.disabled = this.live.has(key) || f.result().errors.length > 0));
+      } catch (e) {
+        formFields.replaceChildren(el("p", "error", (e as Error).message));
+      }
+    };
+    inputs.onchange = () => {
+      syncEdit();
+      if (inputs.value === FORM) void openForm();
+      else formBox.hidden = true;
+    };
+
     // A job that writes says so before it runs: its README's Effects paragraph, and a second click.
     const confirm = el("div", "job-confirm");
     confirm.hidden = true;
-    run.onclick = () => {
+    const go = (what: { inputs?: string; text?: string }) => {
       // The engine's word (neurons that declare an effect) or the README's: either one asks first.
       const writes = (this.described.get(key)?.neurons ?? []).filter((n) => n.effect).map((n) => n.id);
       const says = job.effects && !/^\*\*No effects?/i.test(job.effects) ? job.effects : null;
-      if ((writes.length || says) && confirm.hidden) {
-        confirm.replaceChildren();
-        const p = el("p", undefined);
-        p.append(el("strong", undefined, "This job has effects. "), says ? plain(says) : `The engine says ${writes.join(", ")} ${writes.length === 1 ? "has an effect" : "have effects"}: read its README before you run it.`);
-        const go = el("button", "primary", "Run it");
-        go.type = "button";
-        const no = el("button", undefined, "Cancel");
-        no.type = "button";
-        no.onclick = () => (confirm.hidden = true);
-        go.onclick = () => {
-          confirm.hidden = true;
-          void this.start(key, inputs.value, mode?.value ?? "");
-        };
-        confirm.append(p, el("div", "run-row"));
-        confirm.lastElementChild!.append(go, no);
-        confirm.hidden = false;
-        go.focus();
-        return;
-      }
-      void this.start(key, inputs.value, mode?.value ?? "");
+      if (!(writes.length || says)) return void this.start(key, what, mode?.value ?? "");
+      confirm.replaceChildren();
+      const p = el("p", undefined);
+      p.append(el("strong", undefined, "This job has effects. "), says ? plain(says) : `The engine says ${writes.join(", ")} ${writes.length === 1 ? "has an effect" : "have effects"}: read its README before you run it.`);
+      const yes = el("button", "primary", "Run it");
+      yes.type = "button";
+      const no = el("button", undefined, "Cancel");
+      no.type = "button";
+      no.onclick = () => (confirm.hidden = true);
+      yes.onclick = () => {
+        confirm.hidden = true;
+        void this.start(key, what, mode?.value ?? "");
+      };
+      const row = el("div", "run-row");
+      row.append(yes, no);
+      confirm.append(p, row);
+      confirm.hidden = false;
+      yes.focus();
+    };
+    formRun.onclick = () => {
+      if (!form) return;
+      const { lines, errors } = form.result();
+      if (errors.length) return;
+      form.remember();
+      formBox.hidden = true;
+      go({ text: lines.map((l) => JSON.stringify(l)).join("\n") });
+    };
+    run.onclick = () => {
+      if (inputs.value === FORM) return void openForm();
+      go({ inputs: inputs.value });
     };
     stop.onclick = () => {
       const l = this.live.get(key);
       if (l) void api.kill(l.runId).then(() => this.setLive(key, { state: "stopping…" }));
     };
-    card.append(confirm);
+    card.append(formBox, confirm);
 
     const liveBox = el("div", "job-live");
     liveBox.hidden = true;
@@ -308,13 +356,13 @@ export class JobsView {
 
   // -- Running -----------------------------------------------------------------
 
-  private async start(key: string, inputs: string, mode: string): Promise<void> {
+  private async start(key: string, what: { inputs?: string; text?: string }, mode: string): Promise<void> {
     const found = this.job(key);
     if (!found || this.live.has(key)) return;
     this.select(key);
     this.setLive(key, { state: "starting…", lines: [] });
     try {
-      const started = await api.jobRun({ root: found.root.root, job: found.job.name, inputs, mode: mode || undefined });
+      const started = await api.jobRun({ root: found.root.root, job: found.job.name, ...what, mode: mode || undefined });
       if (!started.run_id) throw new Error("the runner did not start");
       this.live.delete(key);
       this.attach(key, started.run_id, `running: ${started.command ?? found.job.name}`);
