@@ -140,6 +140,8 @@ export class Transcript {
   readonly lines: Line[] = [];
   private queued = new Map<string, Line[]>();
   private traces = new Map<string, Line>();
+  /** Messages something came back for. An input never answers itself: the pieces behind it do. */
+  private heard = new Set<Line>();
 
   constructor(
     private sources: Record<string, string>,
@@ -167,14 +169,16 @@ export class Transcript {
     const who = (e.type === "answer" || e.type === "quiet" ? e.from : e.neuron) ?? "";
     if (e.type === "finished") {
       this.traces.delete(e.trace!);
-      if (!mine.waiting) return null;
+      const answered = this.heard.delete(mine) || !mine.waiting;
       mine.waiting = false;
+      if (answered) return null;
       return this.add({ who: "note", chat: mine.chat, text: "No answer: the message ended here." });
     }
     if (this.props.includes(who) || this.props.some((p) => copyOf(who, p))) return null;
     const own = who === mine.chat || copyOf(who, mine.chat);
     // A neuron that waits for several inputs answers them all at once.
     const settle = () => {
+      this.heard.add(mine);
       if (own) for (const l of this.lines) if (l.chat === mine.chat && l.who === "you") l.waiting = false;
     };
     if (e.type === "answer") {
@@ -206,6 +210,7 @@ export class Transcript {
     for (const l of this.lines) l.waiting = false;
     this.traces.clear();
     this.queued.clear();
+    this.heard.clear();
   }
 }
 
