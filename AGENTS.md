@@ -20,6 +20,12 @@ in `bridge/`, and `neuron-engine run` for the runs that open a desk.
   path becomes a filesystem path: no `..`, no absolute paths, no dotfiles,
   no `.env`/`.git`/ssh material, no symlink out of a root. Keep it that way —
   and never print a file's contents into a commit, a test fixture or a log.
+- The board (`src/board.ts` is its geometry, `src/boardview.ts` its DOM) writes
+  links and entries, never positions. A chat's network is made in the page
+  (`src/chat.ts`) and run by the bridge as text; the engine's stream cuts a
+  payload at 2000 characters, so a whole answer comes from `/api/chat/:id/full`.
+- The bridge runs programs: every request but a GET is refused from another
+  origin. Keep it that way.
 - A form must not re-render on every keystroke (the focus goes with it):
   change the document in place, fill the diff and the diagnostics separately,
   and re-render only on a structural change (add, remove, kind).

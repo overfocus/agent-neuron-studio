@@ -6,8 +6,11 @@
 // embedded as the engine serves it. Nothing here decides what a network
 // means: the engine does, every time.
 import "./style.css";
-import { api, networkOf, type FileBody } from "./api.ts";
+import { api, networkOf, type CheckBody, type FileBody } from "./api.ts";
+import { BoardView } from "./boardview.ts";
+import { ChatView } from "./chatview.ts";
 import { DesignView } from "./design.ts";
+import { linksOf, neuronsOf } from "./ops.ts";
 import { RunView } from "./runview.ts";
 import { JobsView } from "./jobsview.ts";
 import { Stage, describeEvent } from "./stage.ts";
@@ -50,8 +53,125 @@ const design = new DesignView(formEl, {
   changed: () => {
     markDirty();
     schedule(true);
+    if (tab === "build") board.sync();
+  },
+  rendered: () => {
+    if (tab === "build") showBuild();
   },
 });
+
+// -- Build: the board, and what sits beside it ---------------------------------
+
+const boardLinks = {
+  doc: () => design.network(),
+  path: () => (design.kind === "network" ? design.path : null),
+  selected: () => (design.network() ? design.chosen : null),
+  select: (id: string) => design.focusNeuron(id),
+};
+const board = new BoardView($("#board"), $("#palette"), { ...boardLinks, apply: (doc, select) => design.apply(doc, select), status: (text) => status(text) });
+const chat = new ChatView($("#dock-chat"), {
+  ...boardLinks,
+  flash: (id, how) => board.flash(id, how),
+  desk: (url, people) => showDesk(url, people),
+});
+let dock = "chat";
+let piecesFor = "";
+
+function showBuild(): void {
+  board.sync();
+  chat.sync();
+  showPiece();
+  const path = boardLinks.path();
+  if (path && path !== piecesFor) {
+    piecesFor = path;
+    api.pieces(path).then((r) => piecesFor === path && board.setPieces(r.pieces), (e: Error) => status(e.message, true));
+  }
+}
+
+/** The chosen piece: its fields, as Design draws them, and its links without a drag. */
+function showPiece(): void {
+  const box = $("#dock-piece");
+  box.replaceChildren();
+  const doc = design.network();
+  const id = design.chosen;
+  const editor = doc && id ? design.chosenEditor() : null;
+  if (!doc || !id || !editor) {
+    const p = document.createElement("p");
+    p.className = "muted";
+    p.textContent = "Pick a piece on the board.";
+    box.append(p);
+    return;
+  }
+  const h = document.createElement("h3");
+  h.textContent = "Clicks into";
+  const list = document.createElement("div");
+  list.className = "links";
+  linksOf(doc).forEach((l, i) => {
+    if (l.from !== id) return;
+    const row = document.createElement("div");
+    row.className = "link-row";
+    const off = document.createElement("button");
+    off.type = "button";
+    off.className = "unset";
+    off.textContent = "×";
+    off.setAttribute("aria-label", `unlink ${l.to}`);
+    off.onclick = () => board.unlink(i);
+    row.append(`→ ${l.to} `, off);
+    list.append(row);
+  });
+  const add = document.createElement("select");
+  add.setAttribute("aria-label", `link ${id} to another piece`);
+  add.append(new Option("link to…", ""));
+  for (const n of neuronsOf(doc)) if (!n.source && n.id !== id && !linksOf(doc).some((l) => l.from === id && l.to === n.id)) add.append(new Option(String(n.id), String(n.id)));
+  add.onchange = () => add.value && board.link(id, add.value);
+  box.append(editor, h, list, add);
+}
+
+function showDock(name: string): void {
+  dock = name;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-dock]")) b.setAttribute("aria-pressed", String(b.dataset.dock === name));
+  for (const d of ["chat", "piece", "check"]) $(`#dock-${d}`).hidden = d !== name;
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-dock]")) b.onclick = () => showDock(b.dataset.dock as string);
+
+function showCheck(check: CheckBody): void {
+  const found = [...(check.errors ?? []).map((d) => ["bad", d.message]), ...(check.warnings ?? []).map((d) => ["warn", d.message])];
+  if (check.error) found.push(["bad", check.error]);
+  const button = document.querySelector<HTMLButtonElement>('[data-dock="check"]')!;
+  button.textContent = found.length ? `check (${found.length})` : "check ✓";
+  $("#dock-check").replaceChildren(
+    ...(found.length ? found : [["muted", "The engine accepts this network as it stands."]]).map(([cls, text]) => {
+      const p = document.createElement("p");
+      p.className = cls;
+      p.textContent = text;
+      return p;
+    }),
+  );
+}
+
+$("#new-network").onclick = () => {
+  const form = $("#new-form");
+  form.hidden = !form.hidden;
+  if (!form.hidden) $("#new-path").focus();
+};
+$<HTMLFormElement>("#new-form").onsubmit = (e) => {
+  e.preventDefault();
+  const name = $<HTMLInputElement>("#new-path").value.trim().replace(/(\.network)?\.json$/, "");
+  const path = `${$<HTMLSelectElement>("#new-root").value}:${name}.network.json`;
+  if (!leave()) return;
+  api.create(path, "network").then(
+    async () => {
+      $("#new-form").hidden = true;
+      await open(path);
+    },
+    (err: Error) => status(err.message, true),
+  );
+};
+
+/** Another file is about to take this one's place: unsaved work is asked about. */
+function leave(): boolean {
+  return !design.dirty || window.confirm(`${design.path} has unsaved changes. Leave them behind?`);
+}
 
 const stage = new Stage(
   {
@@ -197,7 +317,7 @@ async function open(path: string): Promise<void> {
     }
     markDirty();
     schedule(true);
-    setTab("design");
+    setTab(tab === "build" && design.kind === "network" ? "build" : "design");
   } catch (e) {
     status((e as Error).message, true);
   }
@@ -247,6 +367,7 @@ async function refresh(preview: boolean): Promise<void> {
     if (design.kind === "network") {
       const [check, describe] = await Promise.all([api.check(path, text), api.describe(path, text)]);
       design.showDiagnostics(check);
+      showCheck(check);
       described = describe;
       const net = networkOf(describe.body);
       if (net && preview) stage.show(net);
@@ -411,9 +532,11 @@ function setTab(name: string): void {
   for (const button of document.querySelectorAll<HTMLButtonElement>("#tabs [data-tab]")) {
     button.setAttribute("aria-selected", String(button.dataset.tab === name));
   }
-  for (const view of ["jobs", "design", "run", "trace"]) $(`#view-${view}`).hidden = view !== name;
+  for (const view of ["jobs", "build", "design", "run", "trace"]) $(`#view-${view}`).hidden = view !== name;
   $("#view-desk").hidden = name !== "desk";
   document.body.classList.toggle("at-desk", name === "desk");
+  document.body.classList.toggle("at-build", name === "build");
+  if (name === "build") showBuild();
   if (name === "jobs") history.replaceState(null, "", "?view=jobs");
   if (name === "desk" && !deskFrame.src) deskState.textContent = "no run has opened a desk yet: a network with a human neuron opens one when it runs on the command line";
 }
@@ -426,7 +549,11 @@ saveBtn.onclick = () => void save();
 checkBtn.onclick = () => void refresh(true);
 addEventListener("keydown", (e) => {
   const meta = e.metaKey || e.ctrlKey;
-  if (meta && e.key.toLowerCase() === "s") {
+  const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea, select");
+  if (meta && !e.shiftKey && e.key.toLowerCase() === "z" && tab === "build" && !typing) {
+    e.preventDefault();
+    board.undo();
+  } else if (meta && e.key.toLowerCase() === "s") {
     e.preventDefault();
     void save();
   } else if (meta && e.key === "Enter") {
@@ -442,6 +569,8 @@ async function start(): Promise<void> {
     const workspace = await api.workspace();
     const schema = await api.schema();
     design.setSchemas(schema.network, schema.neuron);
+    board.setKinds(design.neuronKinds);
+    $("#new-root").append(...workspace.roots.filter((r) => r.exists).map((r) => new Option(r.label, r.id)));
     engineTag.textContent = workspace.engine.commit ? `engine ${workspace.engine.commit.slice(0, 7)}` : "engine";
     engineTag.title = workspace.engine.text || workspace.engine.path;
     await tree.load(workspace);
@@ -452,6 +581,7 @@ async function start(): Promise<void> {
     const wantJobs = params.get("view") === "jobs" || (!params.get("open") && jobs.count > 0);
     setTab(wantJobs ? "jobs" : "design");
     const asked = params.get("open");
+    if (params.get("view") === "build") setTab("build");
     if (asked && !wantJobs) void open(asked);
     status(wantJobs ? `ready — ${jobs.count} jobs` : "ready — pick a network on the left");
   } catch (e) {
@@ -462,4 +592,4 @@ async function start(): Promise<void> {
 void start();
 
 // Dev only: handles for a browser check.
-if (import.meta.env.DEV) Object.assign(window, { __studio: { design, stage, trace, run, tree, api, jobs } });
+if (import.meta.env.DEV) Object.assign(window, { __studio: { design, stage, trace, run, tree, api, jobs, board, chat } });

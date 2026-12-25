@@ -29,6 +29,7 @@
 
 <nav id="tabs" role="tablist" aria-label="Views">
   <button type="button" role="tab" data-tab="jobs" aria-selected="false">Jobs</button>
+  <button type="button" role="tab" data-tab="build" aria-selected="false">Build</button>
   <button type="button" role="tab" data-tab="design" aria-selected="true">Design</button>
   <button type="button" role="tab" data-tab="run">Run</button>
   <button type="button" role="tab" data-tab="trace">Trace</button>
@@ -50,6 +51,27 @@
 
   <section id="middle">
     <div id="view-jobs" class="view" role="tabpanel" hidden aria-label="Jobs"></div>
+    <div id="view-build" class="view" role="tabpanel" hidden aria-label="Build">
+      <div id="palette" aria-label="Pieces">
+        <button id="new-network" type="button">New network…</button>
+        <form id="new-form" hidden>
+          <label>where <select id="new-root"></select></label>
+          <label>file <input id="new-path" type="text" placeholder="my-idea/my-idea" spellcheck="false" required></label>
+          <button type="submit">Create</button>
+        </form>
+      </div>
+      <div id="board"></div>
+      <div id="dock">
+        <div class="modes dock-modes" role="group" aria-label="What this side shows">
+          <button type="button" data-dock="chat" aria-pressed="true">chat</button>
+          <button type="button" data-dock="piece" aria-pressed="false">this piece</button>
+          <button type="button" data-dock="check" aria-pressed="false">check</button>
+        </div>
+        <div id="dock-chat"></div>
+        <div id="dock-piece" hidden></div>
+        <div id="dock-check" hidden></div>
+      </div>
+    </div>
     <div id="view-design" class="view" role="tabpanel">
       <div id="form"></div>
     </div>

@@ -44,6 +44,8 @@ import { highlight, langOf } from "./code.ts";
 export interface DesignHooks {
   /** A value changed: the file is dirty, and the caller should check it soon. */
   changed(): void;
+  /** The form was drawn again: another neuron, or another shape. */
+  rendered?(): void;
 }
 
 const KIND_COLOR: Record<string, string> = {
@@ -178,9 +180,39 @@ export class DesignView {
     if (box) this.fillDiagnostics(box);
   }
 
+  /** The neuron being edited. */
+  get chosen(): string | null {
+    return this.selected;
+  }
+
+  get neuronKinds(): KindSpec[] {
+    return this.kinds;
+  }
+
+  /** Take a document edited elsewhere (the board), and put a neuron forward. */
+  apply(doc: Doc, select: string | null): void {
+    if (this.kind !== "network") return;
+    this.networkDoc = doc;
+    const has = (id: string | null) => !!id && neuronsOf(doc).some((n) => n.id === id);
+    this.selected = has(select) ? select : has(this.selected) ? this.selected : ((neuronsOf(doc)[0]?.id as string | undefined) ?? null);
+    this.hooks.changed();
+    this.render();
+  }
+
+  /** The chosen neuron's own form, for a view that shows it beside something else. */
+  chosenEditor(): HTMLElement | null {
+    const entry = this.selected ? neuronsOf(this.networkDoc ?? {}).find((n) => n.id === this.selected) : undefined;
+    return entry ? this.neuronEditor(entry) : null;
+  }
+
   // -- Rendering ----------------------------------------------------------
 
   render(): void {
+    this.paint();
+    this.hooks.rendered?.();
+  }
+
+  private paint(): void {
     this.form.replaceChildren();
     if (!this.file) {
       const empty = document.createElement("p");
