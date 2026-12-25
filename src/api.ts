@@ -125,6 +125,10 @@ export const api = {
   cliRun: (body: Record<string, unknown>) => call<RunStart>("/api/cli-run", send("POST", body)),
   kill: (id: string) => call<{ stopped: string }>(`/api/cli-runs/${id}/kill`, send("POST", {})),
   cliTrace: (id: string) => call<{ isError: boolean; body: { events?: TraceEvent[] } }>(`/api/cli-runs/${id}/trace`),
+  pieces: (path: string) => call<{ pieces: { name: string; rel: string }[] }>(`/api/pieces?path=${q(path)}`),
+  chat: (path: string, text: string) => call<{ run_id: string }>("/api/chat", send("POST", { path, text })),
+  chatSend: (id: string, source: string, payload: unknown) => call<{ sent: true }>(`/api/chat/${id}/send`, send("POST", { source, payload })),
+  chatFull: (id: string, cut: { kind: string; preview: string }) => call<{ payload: unknown }>(`/api/chat/${id}/full`, send("POST", cut)),
   jobList: () => call<{ roots: JobRoot[] }>("/api/job-list"),
   jobForm: (body: { root: string; job: string; with?: Record<string, unknown> }) =>
     call<{ form: import("./jobform.ts").Form | null; models?: import("./jobform.ts").Models }>("/api/job-form", send("POST", body)),

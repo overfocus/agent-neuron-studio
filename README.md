@@ -37,7 +37,8 @@ npm run dev            # http://localhost:5190
 
 `AGENT_NEURON_ROOT` (default `../agent-neuron`) is the engine's working
 directory and the source of both schemas. `NEURON_ENGINE` overrides the
-binary. `PORT` moves the page. `STUDIO_ROOTS` sets what the studio may read
+binary; with no build in the checkout, the `neuron-engine` on your `PATH`
+serves. `PORT` moves the page. `STUDIO_ROOTS` sets what the studio may read
 and write: `id=path,id=path`; by default it is
 
 | id | path | what it is |
@@ -85,6 +86,29 @@ scratch and passes the manifest's `picks.flag` with the file; the repo's runner
 decides what a pick may be; a job's run lives a day and an hour (a join may
 wait a day on a person), and Stop ends it sooner.
 
+
+**Build.** The network as puzzle pieces, with a chat window beside it
+(`?view=build`). It edits the same document Design does, and the engine's check
+follows every move.
+
+- *Pieces.* Drag one from the palette (or click it), or start with *New
+  network*. Dropped beside a tab it clicks in, which writes the link; pulled
+  away, it takes what follows it along and the link goes. The palette also lists
+  the workspace's neuron files, the nearest first.
+- *Cords.* A neuron's first incoming link seats it; a join or a loop is a cord.
+  Drag the round port onto a piece to add one, click a cord to cut it. *This
+  piece* has the neuron's fields, and its links without a drag.
+- *Nothing of the drawing is in the file.* The layout is the links; where a
+  loose cluster sits is kept in the browser. ⌘Z undoes a move on the board.
+- *Chat.* Pick a neuron and write to it. Only that neuron runs, and its answer
+  stops there; the switch sends it on through the network. The page makes a
+  small network for this (`src/chat.ts`: a source of its own linked to the
+  neuron, and stubs for what comes next) and the bridge keeps it going as the
+  engine's live run, so a `serve` neuron remembers. Each neuron keeps its own
+  conversation until *End chat*, a change to it, or half an hour of silence.
+- *Effects.* A neuron marked `effect` runs for real in a chat too, so a message
+  that can reach one asks first, by name. A program that acts without being
+  marked is not known to, and grants, peers and confine files are not carried.
 
 **Design.** The file as a form: the network's own fields (`name`,
 `description`, `entry`, `exit`, `budget`, `ground`), every neuron with its
@@ -167,7 +191,8 @@ in `rust-engine` first). They write only inside a temporary directory.
   change there is a change to that repo, on a `feat/` branch, with made-up
   data.
 - **Not deployed.** It is a local tool: it listens on localhost, has no
-  accounts and no auth, and reads only inside the roots it is given.
+  accounts and no auth, refuses requests that change or run something from any
+  other site's page, and reads only inside the roots it is given.
 - **Not an editor for behavior it cannot see.** It shows what `describe` and
   the trace say; a composed neuron's inner traffic stays sealed, as TRACE.md
   has it.

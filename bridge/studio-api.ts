@@ -17,6 +17,10 @@
 //   POST /api/check                {path, text?} -> {ok, errors, warnings}
 //   POST /api/describe             {path, text?} -> describe_network's body
 //   POST /api/run                  {path, inputs, timeout_ms?} -> {job_id} (start_run, keep_trace)
+//   POST /api/chat                 {path, text} -> {run_id}: a live run of a network the page made, fed line by line
+//   POST /api/chat/:id/send        {source, payload}
+//   POST /api/chat/:id/full        {kind, preview} -> {payload}: an answer the stream cut, whole
+//   GET  /api/pieces?path=root:rel the neuron files a network at that path could name
 //   GET  /api/jobs/:id/stream      SSE: state…, then done with the trace's events
 //   POST /api/cli-run              {path, inputs, …} -> {run_id}: a real `neuron-engine run`
 //   GET  /api/cli-runs/:id/stream  SSE: log, desk, events…, then done
@@ -32,8 +36,9 @@
 // on the engine's command line and shows the desk's own page in the page.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
-import { existsSync, statSync } from "node:fs";
-import { mkdir, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
+import { existsSync, rmSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { McpClient, type Notification } from "./mcp-client.ts";
@@ -82,7 +87,12 @@ interface CliRun {
   code: number | null;
   /** A job's run (POST /api/job-run): which job, from which root. */
   job?: { root: string; name: string; started: string };
+  /** A chat (POST /api/chat): its scratch, and the clock that ends it when nobody writes. */
+  chat?: { out: string; probe: string; idle: NodeJS.Timeout };
 }
+
+/** A chat nobody has written to for this long is over. */
+const CHAT_IDLE_MS = 30 * 60 * 1000;
 
 export function createStudio(opts: StudioOptions) {
   const engineRoot = path.resolve(opts.engineRoot);
@@ -400,7 +410,7 @@ export function createStudio(opts: StudioOptions) {
     child: ChildProcess,
     dir: string,
     files: { streamPath: string; tracePath: string; resultPath: string },
-    lifetime: number,
+    lifetime: number | null,
     what: string,
   ) {
     const run: CliRun = {
@@ -444,7 +454,103 @@ export function createStudio(opts: StudioOptions) {
       run.code = -1;
     });
     runs.set(id, run);
-    setTimeout(() => kill(id), lifetime).unref();
+    if (lifetime !== null) setTimeout(() => kill(id), lifetime).unref();
+  }
+
+  // -- A chat: a live run, fed from the page -------------------------------
+
+  /**
+   * The page makes the network (src/chat.ts) and the bridge runs it: a scratch
+   * file beside the open one, so the paths in it still resolve, and the
+   * engine's own live run (decision 0020) reading messages on its stdin.
+   */
+  async function chatStart(body: Record<string, unknown>) {
+    const { abs, root } = resolveInRoot(roots, String(body.path ?? ""));
+    if (!abs.endsWith(".network.json")) throw new HttpError(400, "a chat needs a network file");
+    if (typeof body.text !== "string") throw new HttpError(400, "a chat needs the network's text");
+    const out = await mkdtemp(path.join(tmpdir(), "studio-chat-"));
+    const probe = await scratch(path.dirname(abs), ".network.json", body.text.replaceAll("@chat-out@", JSON.stringify(out).slice(1, -1)));
+    const id = randomBytes(6).toString("hex");
+    const streamPath = path.join(out, "stream.jsonl");
+    const child = spawn(opts.engine, ["run", probe, "--inputs", "-", "--stream", streamPath], { cwd: root.dir, stdio: ["pipe", "pipe", "pipe"] });
+    // An engine that has gone breaks the pipe; its exit already says so.
+    child.stdin?.on("error", () => {});
+    track(id, child, root.dir, { streamPath, tracePath: path.join(out, "none"), resultPath: path.join(out, "none") }, null, "the engine");
+    const idle = setTimeout(() => kill(id), CHAT_IDLE_MS).unref();
+    runs.get(id)!.chat = { out, probe, idle };
+    child.on("close", () => {
+      clearTimeout(idle);
+      rmSync(probe, { force: true });
+      // The page may still be asking for the last long answer.
+      setTimeout(() => rmSync(out, { recursive: true, force: true }), 60_000).unref();
+    });
+    child.on("error", () => rmSync(probe, { force: true }));
+    return { run_id: id };
+  }
+
+  /** What the chats wrote, taken away at once: the studio is going. */
+  function sweep(): void {
+    for (const { chat } of runs.values()) {
+      if (!chat) continue;
+      rmSync(chat.probe, { force: true });
+      rmSync(chat.out, { recursive: true, force: true });
+    }
+  }
+
+  function chatOf(id: string): CliRun & { chat: NonNullable<CliRun["chat"]> } {
+    const run = runs.get(id);
+    if (!run?.chat) throw new HttpError(404, `no chat ${id}`);
+    return run as CliRun & { chat: NonNullable<CliRun["chat"]> };
+  }
+
+  function chatSend(id: string, body: Record<string, unknown>) {
+    const run = chatOf(id);
+    if (run.ended || !run.child.stdin?.writable) throw new HttpError(410, "the chat is over");
+    if (typeof body.source !== "string" || body.payload === undefined) throw new HttpError(400, "a message needs a source and a payload");
+    run.child.stdin.write(JSON.stringify({ source: body.source, payload: body.payload }) + "\n");
+    run.chat.idle.refresh();
+    return { sent: true };
+  }
+
+  /** The stubs keep each payload in a file of its own; the stream's first 2000 characters say which. */
+  async function chatFull(id: string, body: Record<string, unknown>) {
+    const { chat } = chatOf(id);
+    const preview = String(body.preview ?? "");
+    if (!preview) throw new HttpError(400, "which answer?");
+    for (const name of await readdir(chat.out)) {
+      if (!name.endsWith(".json")) continue;
+      const text = (await readFile(path.join(chat.out, name), "utf8")).trim();
+      try {
+        const payload = JSON.parse(text) as unknown;
+        const whole = body.kind === "text" ? payload : text;
+        if (typeof whole === "string" && whole.startsWith(preview)) return { payload };
+      } catch {
+        /* still being written */
+      }
+    }
+    throw new HttpError(404, "the whole answer was not kept");
+  }
+
+  // -- Pieces: the neuron files a network could name -----------------------
+
+  async function pieces(ref: string) {
+    const { abs, root } = resolveInRoot(roots, ref);
+    const from = path.dirname(abs);
+    const found: { name: string; rel: string }[] = [];
+    const left = { dirs: 4000 };
+    const walk = async (dir: string): Promise<void> => {
+      if (left.dirs-- <= 0 || found.length >= 300) return;
+      for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+        if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
+        if (e.isDirectory()) await walk(path.join(dir, e.name));
+        else if (e.isFile() && classify(e.name) === "neuron") found.push({ name: e.name.replace(/\.neuron\.json$/, ""), rel: path.relative(from, path.join(dir, e.name)) });
+      }
+    };
+    // `abs` has its links resolved; the root it is measured from must too.
+    await walk(await realpath(root.dir));
+    // The nearest first: what sits beside the network is most likely meant for it.
+    const far = (rel: string) => rel.split(path.sep).length;
+    return { pieces: found.sort((a, b) => far(a.rel) - far(b.rel) || a.rel.localeCompare(b.rel)) };
   }
 
   // -- Jobs: a repo's own runner, from its studio.json ---------------------
@@ -544,14 +650,16 @@ export function createStudio(opts: StudioOptions) {
     const st = statSync(run.streamPath, { throwIfNoEntry: false });
     if (!st || st.size <= run.read) return;
     const text = await readFile(run.streamPath);
-    const fresh = text.subarray(run.read).toString("utf8");
-    run.read = text.length;
+    // Up to the last whole line: what follows it is still being written.
+    const end = text.lastIndexOf(10) + 1;
+    const fresh = text.subarray(run.read, end).toString("utf8");
+    run.read = Math.max(run.read, end);
     for (const line of fresh.split("\n")) {
       if (!line.trim()) continue;
       try {
         run.events.push(JSON.parse(line));
       } catch {
-        /* the last line of a growing file can be half written */
+        /* a line that is not an event */
       }
     }
   }
@@ -623,11 +731,11 @@ export function createStudio(opts: StudioOptions) {
     }
     res.end();
     // The record stays, so the page can read the trace it left; the oldest
-    // ones go when there are more than a handful.
-    while (runs.size > 20) {
-      const oldest = runs.keys().next().value as string | undefined;
-      if (!oldest || oldest === id) break;
-      runs.delete(oldest);
+    // ones go when there are more than a handful. One still going stays: a
+    // run the bridge has forgotten is a run nobody can stop.
+    for (const [old, r] of runs) {
+      if (runs.size <= 20) break;
+      if (r.ended && old !== id) runs.delete(old);
     }
   }
 
@@ -733,6 +841,11 @@ export function createStudio(opts: StudioOptions) {
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (!url.pathname.startsWith("/api/")) return false;
+    // The bridge runs programs, so only its own page may ask: a browser names
+    // the page a request comes from, and another site's is refused.
+    const origin = req.headers.origin;
+    if (req.method !== "GET" && origin !== undefined && (!URL.canParse(origin) || new URL(origin).host !== req.headers.host))
+      throw new HttpError(403, "only the studio's own page may ask for that");
     const body = req.method === "GET" ? {} : await readBody(req);
     if (req.method === "GET" && url.pathname === "/api/workspace") return json(res, 200, await workspace()), true;
     if (req.method === "GET" && url.pathname === "/api/schema") return json(res, 200, await schemas()), true;
@@ -749,6 +862,10 @@ export function createStudio(opts: StudioOptions) {
     if (req.method === "GET" && url.pathname === "/api/job-list") return json(res, 200, await jobList()), true;
     if (req.method === "POST" && url.pathname === "/api/job-run") return json(res, 200, await jobRun(body)), true;
     if (req.method === "POST" && url.pathname === "/api/job-form") return json(res, 200, await jobForm(body)), true;
+    if (req.method === "GET" && url.pathname === "/api/pieces") return json(res, 200, await pieces(url.searchParams.get("path") ?? "")), true;
+    if (req.method === "POST" && url.pathname === "/api/chat") return json(res, 200, await chatStart(body)), true;
+    const chatMatch = url.pathname.match(/^\/api\/chat\/([a-f0-9]+)\/(send|full)$/);
+    if (req.method === "POST" && chatMatch) return json(res, 200, chatMatch[2] === "send" ? chatSend(chatMatch[1], body) : await chatFull(chatMatch[1], body)), true;
     const cliTraceMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/trace$/);
     if (req.method === "GET" && cliTraceMatch) return json(res, 200, await cliTrace(cliTraceMatch[1])), true;
     const killMatch = url.pathname.match(/^\/api\/cli-runs\/([A-Za-z0-9_-]+)\/kill$/);
@@ -761,6 +878,7 @@ export function createStudio(opts: StudioOptions) {
   }
 
   return {
+    sweep,
     middleware(req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) {
       handle(req, res)
         .then((done) => {
@@ -774,6 +892,7 @@ export function createStudio(opts: StudioOptions) {
     },
     async close() {
       for (const id of runs.keys()) kill(id);
+      sweep();
       if (client) (await client.catch(() => undefined))?.close();
     },
   };

@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createStudio } from "../bridge/studio-api.ts";
+import { chatNetwork } from "../src/chat.ts";
 
 const engineRoot = path.resolve(process.env.AGENT_NEURON_ROOT ?? path.join(import.meta.dirname, "../../agent-neuron"));
 const engine = process.env.NEURON_ENGINE ?? path.join(engineRoot, "rust-engine/target/debug/neuron-engine");
@@ -297,4 +298,77 @@ describe.skipIf(!ready)("a run on the command line, with a person at the desk", 
     expect(trace.isError).toBe(false);
     expect(trace.body.events.length).toBeGreaterThan(2);
   }, 60000);
+});
+
+describe.skipIf(!ready)("a chat", () => {
+  // `head` answers with its input; the words "long" make it answer past the stream's cut; `tail` leaves a mark if it runs.
+  const net = {
+    version: 0,
+    neurons: [
+      { id: "in", source: true },
+      { id: "head", run: ["node", "head.mjs"] },
+      { id: "tail", run: ["sh", "tail.sh"], effect: true },
+    ],
+    links: [{ from: "in", to: "head" }, { from: "head", to: "tail" }],
+  };
+  const dir = path.join(tmp, "chat");
+  const mark = path.join(dir, "tail-ran");
+  const ref = "tmp:chat/chat.network.json";
+  beforeAll(() => {
+    mkdirSync(path.join(dir, "parts"), { recursive: true });
+    writeFileSync(path.join(dir, "head.mjs"), `let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const p=JSON.parse(s);console.log(JSON.stringify(p==="long"?"x".repeat(5000)+"end":"heard "+p))})`);
+    writeFileSync(path.join(dir, "tail.sh"), "touch tail-ran; echo '\"tail spoke\"'\n");
+    writeFileSync(path.join(dir, "parts/spare.neuron.json"), JSON.stringify({ version: 0, run: ["true"] }));
+  });
+
+  async function talk(flow: boolean, words: string[], until: (events: any[]) => boolean) {
+    const made = chatNetwork(net, "head", flow)!;
+    const { run_id } = await (await post("/api/chat", { path: ref, text: JSON.stringify(made.doc) })).json();
+    for (const payload of words) expect((await post(`/api/chat/${run_id}/send`, { source: made.sources.head, payload })).status).toBe(200);
+    const events: any[] = [];
+    let stopped = false;
+    let full: Promise<any> | undefined;
+    await sse(`${base}/api/cli-runs/${run_id}/stream`, (r) => {
+      if (r.event !== "events") return;
+      events.push(...r.data.events);
+      if (stopped || !until(events)) return;
+      stopped = true;
+      const cut = events.find((e) => e.type === "answer" && e.payload.truncated);
+      full = (cut ? post(`/api/chat/${run_id}/full`, { kind: "text", preview: cut.payload.text }).then((x) => x.json()) : Promise.resolve()).then(async (body) => {
+        await post(`/api/cli-runs/${run_id}/kill`, {});
+        return body;
+      });
+    });
+    return { run_id, events, full: await full };
+  }
+  const finished = (n: number) => (events: any[]) => events.filter((e) => e.type === "finished").length >= n;
+
+  it("alone: answers each message, gives a long one whole, and runs nothing after it", async () => {
+    const r = await talk(false, ["hi", "long"], finished(2));
+    const answers = r.events.filter((e) => e.type === "answer");
+    expect(answers.map((e) => e.from)).toEqual(["head", "head"]);
+    expect(answers.map((e) => e.payload.text)).toContain("heard hi");
+    expect(r.full.payload).toBe("x".repeat(5000) + "end");
+    expect(existsSync(mark)).toBe(false);
+    expect((await post(`/api/chat/${r.run_id}/send`, { source: "you", payload: 1 })).status).toBe(410);
+    expect(readdirSync(dir).filter((n) => n.startsWith(".studio"))).toEqual([]);
+  });
+
+  it("flow: the answer travels on", async () => {
+    const r = await talk(true, ["hi"], finished(1));
+    expect(r.events.filter((e) => e.type === "answer").map((e) => e.payload.text)).toEqual(["heard hi", "tail spoke"]);
+    expect(existsSync(mark)).toBe(true);
+  });
+
+  it("refuses another site's page, and answers its own", async () => {
+    const from = (origin: string) => fetch(`${base}/api/check`, { method: "POST", headers: { origin }, body: JSON.stringify({ path: "tmp:jobs/echo/echo.network.json" }) });
+    expect((await from("https://example.com")).status).toBe(403);
+    expect((await from("null")).status).toBe(403);
+    expect((await from(base)).status).toBe(200);
+  });
+
+  it("lists the neuron files a network could name, by the path it would write", async () => {
+    const { pieces } = await (await get(`/api/pieces?path=${ref}`)).json();
+    expect(pieces).toContainEqual({ name: "spare", rel: "parts/spare.neuron.json" });
+  });
 });

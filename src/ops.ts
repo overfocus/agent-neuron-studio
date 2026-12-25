@@ -170,7 +170,7 @@ export function duplicateNeuron(doc: Doc, id: string): Doc {
   list.splice(at + 1, 0, copy);
   next.neurons = list;
   const inbound = linksOf(next).filter((l) => l.to === id && l.from !== id);
-  if (inbound.length) next.links = [...linksOf(next), ...inbound.map((l) => ({ from: l.from, to: copy.id as string }))];
+  if (inbound.length) next.links = [...linksOf(next), ...inbound.map((l) => ({ ...l, to: copy.id as string }))];
   return next;
 }
 
@@ -179,7 +179,9 @@ export function addLink(doc: Doc, from: string, to: string): Doc {
   const links = linksOf(doc);
   if (links.some((l) => l.from === from && l.to === to)) return doc;
   const next = structuredClone(doc) as Doc;
-  next.links = [...links, { from, to }];
+  // A link to or from a counted entry stands for one per copy (SPEC 2.11).
+  const counted = neuronsOf(next).some((n) => (n.id === from || n.id === to) && n.count !== undefined);
+  next.links = [...links, counted ? { from, to, group: true } : { from, to }];
   return next;
 }
 
@@ -230,7 +232,7 @@ export function canonical(doc: Doc, schema: Record<string, any>, kinds: KindSpec
     if (key === "neurons" && Array.isArray(doc.neurons)) {
       out.neurons = (doc.neurons as Doc[]).map((n) => orderOne(n, entryOrder(kinds, n)));
     } else if (key === "links" && Array.isArray(doc.links)) {
-      out.links = (doc.links as Doc[]).map((l) => ({ from: l.from, to: l.to }));
+      out.links = (doc.links as Doc[]).map((l) => orderOne(l, ["from", "to"]));
     } else out[key] = doc[key];
   }
   for (const key of Object.keys(doc)) if (!(key in out)) out[key] = doc[key];
