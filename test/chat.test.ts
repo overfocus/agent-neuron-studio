@@ -98,6 +98,20 @@ describe("the transcript", () => {
     t.take(signal("2"));
     expect(t.take({ t: 3, type: "finished", trace: "2" })).toMatchObject({ who: "note" });
   });
+
+  it("ends quietly after a message to an input, when the pieces behind it answered", () => {
+    const t = new Transcript({ in: "in" }, []);
+    const heard = t.said("in", "x");
+    t.take(signal("1", "in"));
+    t.take(answer("1", "a", "done"));
+    expect(heard.waiting).toBe(true);
+    expect(t.take({ t: 3, type: "finished", trace: "1" })).toBeNull();
+    expect(heard.waiting).toBe(false);
+    const lost = t.said("in", "y");
+    t.take(signal("2", "in"));
+    expect(t.take({ t: 5, type: "finished", trace: "2" })).toMatchObject({ who: "note", text: "No answer: the message ended here." });
+    expect(lost.waiting).toBe(false);
+  });
 });
 
 describe("saving", () => {
