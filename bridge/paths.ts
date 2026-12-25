@@ -1,7 +1,7 @@
 // Where the studio may read and write, and how a path crosses the wire.
 //
 // A workspace root is a tree with an id: "engine" (the agent-neuron checkout),
-// "kftcda" (the private jobs repo), "demos", or anything else named in
+// "demos", or anything else named in
 // STUDIO_ROOTS ("id=path,id=path"). Every path on the wire is "id:relative",
 // so a page can never name something outside a root, and a root can never be
 // escaped with "..".
@@ -25,7 +25,6 @@ export function rootsFrom(env: NodeJS.ProcessEnv, cwd: string): Root[] {
   const engineRoot = path.resolve(cwd, env.AGENT_NEURON_ROOT ?? "../agent-neuron");
   const defaults: Root[] = [
     { id: "engine", label: "agent-neuron", dir: engineRoot },
-    { id: "kftcda", label: "kftcda jobs", dir: path.resolve(cwd, env.AGENT_NEURON_KFTCDA ?? "../agent-neuron-kftcda") },
     { id: "demos", label: "demos", dir: path.resolve(cwd, env.AGENT_NEURON_DEMOS ?? "../agent-neuron-demos") },
   ];
   const declared = (env.STUDIO_ROOTS ?? "")

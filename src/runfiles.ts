@@ -245,7 +245,7 @@ export class RunFileEditor {
   private async save(): Promise<void> {
     const path = this.els.path.value.trim();
     if (!path) {
-      this.status("a path is needed: root:relative, e.g. kftcda:jobs/x/grants.json", true);
+      this.status("a path is needed: root:relative, e.g. mine:jobs/x/grants.json", true);
       return;
     }
     try {

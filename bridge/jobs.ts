@@ -1,5 +1,5 @@
 // The Jobs view's side of the bridge: a root that holds a `studio.json` is a
-// repo of jobs (agent-neuron-kftcda is one), and the manifest says where its
+// repo of jobs, and the manifest says where its
 // jobs are, how one runs and where a run's files land.
 //
 //   {
@@ -35,7 +35,7 @@ export interface Manifest {
 }
 
 export interface JobRunSummary {
-  /** The prefix the run's files share, root:relative (`kftcda:runs/<stamp>-<job>`). */
+  /** The prefix the run's files share, root:relative (`work:runs/<stamp>-<job>`). */
   id: string;
   /** When it started, from the stamp in its name (ISO), or the result's mtime. */
   at: string;

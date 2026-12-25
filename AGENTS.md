@@ -42,5 +42,5 @@ in `bridge/`, and `neuron-engine run` for the runs that open a desk.
 - Relative imports carry their extension (`.ts`).
 - Tests use made-up data, and write only inside a temporary directory.
 - This is a local tool: not deployed, no push to `main` without Kevin's
-  go-ahead. Nothing from `agent-neuron-kftcda` (names, lists, prices,
-  tokens) goes into `agent-neuron`.
+  go-ahead. Nothing from a private jobs repo (names, lists, prices,
+  tokens) goes in here or into `agent-neuron`.

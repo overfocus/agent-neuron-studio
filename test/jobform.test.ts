@@ -18,7 +18,7 @@ const form: Form = {
 
 describe("job forms", () => {
   it("makes a branch name from a sentence", () => {
-    expect(slugify("Change the banner's button to open /kftcda instead")).toBe("change-banners-button-open-kftcda");
+    expect(slugify("Change the banner's button to open /offers instead")).toBe("change-banners-button-open-offers");
     expect(slugify("")).toBe("");
   });
 
@@ -39,9 +39,9 @@ describe("job forms", () => {
 
   it("makes one line per value of an each field", () => {
     const sites: Form = { source: "request", fields: [{ key: "site", label: "Sites", type: "choices", each: true, required: true }], rest: {} };
-    expect(buildLines(sites, { site: ["rt", "portfolio"] }).lines).toEqual([
-      { at: 0, source: "request", payload: { site: "rt" } },
-      { at: 0, source: "request", payload: { site: "portfolio" } },
+    expect(buildLines(sites, { site: ["bakery", "florist"] }).lines).toEqual([
+      { at: 0, source: "request", payload: { site: "bakery" } },
+      { at: 0, source: "request", payload: { site: "florist" } },
     ]);
     expect(buildLines(sites, { site: [] }).errors).toEqual(["Sites: needed"]);
   });
