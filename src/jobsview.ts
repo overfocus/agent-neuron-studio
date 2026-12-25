@@ -1,4 +1,4 @@
-// The Jobs view: a dashboard of every job in the roots that hold a `studio.json` (agent-neuron-kftcda is one).
+// The Jobs view: a dashboard of every job in the roots that hold a `studio.json`.
 // Each job is a card: what it does (its README's title and first paragraph), what it touches (the engine's
 // `describe`: the neurons that declare an effect, a person at the desk), its inputs, a Run button, the run as it
 // happens, and its last runs from the repo's runs folder. A run goes through the repo's own runner (bridge/jobs.ts),
@@ -133,7 +133,7 @@ export class JobsView {
     head.append(h, refresh);
     this.host.append(head);
     if (!this.roots.length) {
-      const p = el("p", "muted", "No root here holds a studio.json, so there are no jobs to show. agent-neuron-kftcda has one: open the studio with its `npm run studio`.");
+      const p = el("p", "muted", "No root here holds a studio.json, so there are no jobs to show. Name a repo of jobs in STUDIO_ROOTS; the README says what it holds.");
       this.host.append(p);
       return;
     }

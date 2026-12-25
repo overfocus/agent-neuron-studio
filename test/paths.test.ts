@@ -50,9 +50,9 @@ describe("a path in a root", () => {
 });
 
 describe("the roots a studio starts with", () => {
-  it("names agent-neuron, kftcda and demos by default", () => {
+  it("names agent-neuron and demos by default", () => {
     const r = rootsFrom({}, path.join(dir, "work"));
-    expect(r.map((x) => x.id)).toEqual(["engine", "kftcda", "demos"]);
+    expect(r.map((x) => x.id)).toEqual(["engine", "demos"]);
     expect(r[0].dir).toBe(path.join(dir, "agent-neuron"));
   });
 

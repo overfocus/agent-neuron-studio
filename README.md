@@ -1,9 +1,49 @@
 # agent-neuron-studio
 
-A web surface for [agent-neuron](../agent-neuron) networks: every field the
-closed schema allows, as a form; the engine's own verdict on what you wrote;
-the run as it happens; the trace afterwards; and the desk a `human` neuron
-opens, inside the same page.
+Build a team of agents like a puzzle: snap the pieces together, talk to any
+one of them, then watch the whole team work. The studio is a page on your own
+computer for [agent-neuron](https://github.com/overfocus/agent-neuron)
+networks. See it in pictures at
+[neuron.kevinferron.com/studio](https://neuron.kevinferron.com/studio).
+
+## Start here
+
+You need git, [Node 22 or later](https://nodejs.org) and a
+[Rust toolchain](https://rustup.rs), on macOS or Linux.
+
+```sh
+# 1. the engine, and the studio beside it
+git clone https://github.com/overfocus/agent-neuron
+git clone https://github.com/overfocus/agent-neuron-studio
+(cd agent-neuron/rust-engine && cargo build)
+
+# 2. the studio
+cd agent-neuron-studio
+npm install
+npm run dev
+```
+
+Then open
+<http://localhost:5190/?view=build&open=engine:spec/examples/alerts.network.json>.
+It is an example network with scripted answers: no model is called.
+
+1. Click the `logs` piece.
+2. Tick **as JSON**, write `{"id": 1, "service": "checkout"}` in the box at the bottom
+   right, and press Enter. `logs` answers, and nothing else runs.
+3. Drag a piece from the left next to another's tab. It clicks in. ⌘Z (Ctrl+Z)
+   takes it back. Nothing is written to the file until you press **Save**.
+
+To work on your own networks, name their folder (it must exist) and start the
+studio with it:
+
+```sh
+STUDIO_ROOTS="mine=$HOME/my-networks,engine=../agent-neuron" npm run dev
+```
+
+**New network** then starts a file there. The studio runs the programs your
+networks name, on your computer, so open only networks you trust.
+
+## How it works
 
 ```
 browser (Vite + three.js)
@@ -24,16 +64,7 @@ the page decides whether a file is a network: `check_network` does, on every
 edit (unsaved text is written to a scratch file in the same directory, so
 relative paths inside it still resolve the way the real file's would).
 
-## Run it
-
-```sh
-# 1. the engine, built from the agent-neuron checkout next to this repo
-(cd ../agent-neuron/rust-engine && cargo build)
-
-# 2. the page
-npm install
-npm run dev            # http://localhost:5190
-```
+## Settings
 
 `AGENT_NEURON_ROOT` (default `../agent-neuron`) is the engine's working
 directory and the source of both schemas. `NEURON_ENGINE` overrides the
@@ -44,10 +75,9 @@ and write: `id=path,id=path`; by default it is
 | id | path | what it is |
 |---|---|---|
 | `engine` | `../agent-neuron` | the public spec, its examples and fixtures |
-| `kftcda` | `../agent-neuron-kftcda` | the private jobs (`jobs/<name>/`) |
-| `demos` | `../agent-neuron-demos` | the demos harness |
+| `demos` | `../agent-neuron-demos` | [the demos](https://github.com/overfocus/agent-neuron-demos), if you have them |
 
-Every path on the wire is `root:relative` (`kftcda:jobs/batch/batch.network.json`).
+Every path on the wire is `root:relative` (`engine:spec/examples/alerts.network.json`).
 The bridge refuses `..`, absolute paths, dotfiles, `.env`, `.git`, ssh
 material and symlinks that leave a root; a write refuses a file that changed
 on disk since it was read.
@@ -58,8 +88,7 @@ on disk since it was read.
 ## The views
 
 **Jobs.** A dashboard for a repo of jobs: any root that holds a `studio.json`
-(agent-neuron-kftcda's `npm run studio` opens the studio on it, at
-`?view=jobs`). The manifest names where the jobs are (`jobs/<name>/<name>.network.json`),
+(name it in `STUDIO_ROOTS` and open `?view=jobs`). The manifest names where the jobs are (`jobs/<name>/<name>.network.json`),
 where a run's files land, the repo's own runner command (`{job}`, `{inputs}`,
 `{out}`, `{stream}` filled in) and its model modes. Each job is a card: its
 README's title and first paragraph, badges from the engine's `describe` (how

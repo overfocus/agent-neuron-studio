@@ -90,13 +90,13 @@
             <label>at once <input id="at-once" type="number" min="1" placeholder="no cap"></label>
             <label>ping every <input id="ping" type="number" min="1" placeholder="ms"></label>
             <label class="with-edit">grants file
-              <span class="pair"><input id="grants" type="text" placeholder="kftcda:jobs/x/grants.json"><button type="button" class="mini edit-runfile" data-kind="grants" title="open the grants file">edit</button></span>
+              <span class="pair"><input id="grants" type="text" placeholder="mine:jobs/x/grants.json"><button type="button" class="mini edit-runfile" data-kind="grants" title="open the grants file">edit</button></span>
             </label>
             <label class="with-edit">peers file
-              <span class="pair"><input id="peers" type="text" placeholder="kftcda:jobs/x/peers.json"><button type="button" class="mini edit-runfile" data-kind="peers" title="open the peers file">edit</button></span>
+              <span class="pair"><input id="peers" type="text" placeholder="mine:jobs/x/peers.json"><button type="button" class="mini edit-runfile" data-kind="peers" title="open the peers file">edit</button></span>
             </label>
             <label class="with-edit">confine file
-              <span class="pair"><input id="confine" type="text" placeholder="kftcda:jobs/x/confine.json"><button type="button" class="mini edit-runfile" data-kind="confine" title="open the confine file">edit</button></span>
+              <span class="pair"><input id="confine" type="text" placeholder="mine:jobs/x/confine.json"><button type="button" class="mini edit-runfile" data-kind="confine" title="open the confine file">edit</button></span>
             </label>
           </div>
           <p class="muted small">The command-line route is the one that carries a person at the desk, grants, peers and confinement; the engine's MCP route refuses a network with a <code>human</code> neuron.</p>
@@ -108,7 +108,7 @@
           </div>
           <p id="rfe-blurb" class="muted small"></p>
           <div class="run-row">
-            <input id="rfe-path" type="text" class="grow" placeholder="root:relative, e.g. kftcda:jobs/x/grants.json">
+            <input id="rfe-path" type="text" class="grow" placeholder="root:relative, e.g. mine:jobs/x/grants.json">
             <button id="rfe-load" type="button">Load</button>
             <button id="rfe-save" type="button" class="primary">Save</button>
             <button id="rfe-starter" type="button">Starter</button>
