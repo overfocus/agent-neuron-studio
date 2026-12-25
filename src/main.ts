@@ -297,7 +297,7 @@ async function open(path: string): Promise<void> {
     mtime = file.mtime;
     filepath.textContent = path;
     filepath.title = file.path;
-    history.replaceState(null, "", `?open=${encodeURIComponent(path)}`);
+    showUrl();
     void tree.reveal(path);
     run.setNetwork(path);
     // The right column draws a network; anything else says so rather than
@@ -527,6 +527,13 @@ function showDesk(url: string, people: { id?: string; name?: string; roles?: str
 
 // -- Tabs and keys -----------------------------------------------------------
 
+/** The address names what is open, and the board when it is shown, so a reload comes back to both. */
+function showUrl(): void {
+  const view = tab === "build" ? "view=build" : "";
+  const file = design.path ? `open=${encodeURIComponent(design.path)}` : "";
+  history.replaceState(null, "", `?${[view, file].filter(Boolean).join("&")}`);
+}
+
 function setTab(name: string): void {
   tab = name;
   for (const button of document.querySelectorAll<HTMLButtonElement>("#tabs [data-tab]")) {
@@ -538,6 +545,7 @@ function setTab(name: string): void {
   document.body.classList.toggle("at-build", name === "build");
   if (name === "build") showBuild();
   if (name === "jobs") history.replaceState(null, "", "?view=jobs");
+  else showUrl();
   if (name === "desk" && !deskFrame.src) deskState.textContent = "no run has opened a desk yet: a network with a human neuron opens one when it runs on the command line";
 }
 
@@ -565,6 +573,9 @@ addEventListener("keydown", (e) => {
 // -- Start -------------------------------------------------------------------
 
 async function start(): Promise<void> {
+  // Read first: the tree opens the file the address names, and that rewrites the address.
+  const params = new URLSearchParams(location.search);
+  if (params.get("view") === "build") tab = "build";
   try {
     const workspace = await api.workspace();
     const schema = await api.schema();
@@ -577,11 +588,10 @@ async function start(): Promise<void> {
     design.render();
     await jobs.load();
     // `?view=jobs` (what `npm run studio` opens), or a workspace with jobs and nothing asked for: the dashboard.
-    const params = new URLSearchParams(location.search);
-    const wantJobs = params.get("view") === "jobs" || (!params.get("open") && jobs.count > 0);
-    setTab(wantJobs ? "jobs" : "design");
+    const wantBuild = params.get("view") === "build";
+    const wantJobs = params.get("view") === "jobs" || (!wantBuild && !params.get("open") && jobs.count > 0);
+    setTab(wantJobs ? "jobs" : wantBuild ? "build" : "design");
     const asked = params.get("open");
-    if (params.get("view") === "build") setTab("build");
     if (asked && !wantJobs) void open(asked);
     status(wantJobs ? `ready — ${jobs.count} jobs` : "ready — pick a network on the left");
   } catch (e) {
