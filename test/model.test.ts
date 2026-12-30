@@ -78,7 +78,7 @@ describe("the schema as the studio reads it", () => {
     expect(pick(run.fields, "cost")!.type).toBe("units");
     expect(pick(run.fields, "each")!.type).toBe("boolean");
     expect(pick(run.fields, "each")!.const).toBe(true);
-    expect(pick(run.fields, "timeout")!.max).toBe(3600000);
+    expect(pick(run.fields, "timeout")!.max).toBe(86400000); // a day since decision 0042
     expect(pick(run.fields, "description")!.type).toBe("multiline");
   });
 
@@ -142,8 +142,8 @@ describe("the schema as the studio reads it", () => {
     expect(fits(pick(run.fields, "threshold")!, 2)).toBe(true);
     expect(fits(pick(run.fields, "threshold")!, 0)).toBe(false);
     expect(fits(pick(run.fields, "within")!, 500)).toBe(true);
-    expect(fits(pick(run.fields, "within")!, 4_000_000)).toBe(true); // a day is the cap since decision 0024
-    expect(fits(pick(run.fields, "within")!, 90_000_000)).toBe(false);
+    expect(fits(pick(run.fields, "within")!, 90_000_000)).toBe(true); // a week is the cap since decision 0042
+    expect(fits(pick(run.fields, "within")!, 700_000_000)).toBe(false);
     expect(fits(pick(run.fields, "id")!, "9lives")).toBe(false);
     expect(fits(pick(run.fields, "id")!, "two-reviewers")).toBe(true);
     expect(fits(pick(run.fields, "at")!, [1, 2, 3])).toBe(true);
