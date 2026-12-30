@@ -40,6 +40,7 @@ import { collapseAll, expandAll, jsonTree, pathKey, type JsonPath } from "./json
 import { renderMarkdown } from "./markdown.ts";
 import { defaultPane, panesFor, settlePane, type Pane } from "./panes.ts";
 import { highlight, langOf } from "./code.ts";
+import { listPlace } from "./listplace.ts";
 
 export interface DesignHooks {
   /** A value changed: the file is dirty, and the caller should check it soon. */
@@ -217,7 +218,7 @@ export class DesignView {
     if (!this.file) {
       const empty = document.createElement("p");
       empty.className = "muted";
-      empty.textContent = "Pick a file on the left: a network, a neuron file, a note, a program, an inputs list or a .json.";
+      empty.append("Pick a file ", ...listPlace(), ": a network, a neuron file, a note, a program, an inputs list or a .json.");
       this.form.append(empty);
       return;
     }

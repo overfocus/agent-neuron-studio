@@ -7,6 +7,7 @@
 import { forestOf, groupOf, H, outline, place, PORT, SNAP, snapFor, tabsOf, openTab, W, type Forest, type Placed, type Point } from "./board.ts";
 import { addLink, kindOf, linksOf, neuronsOf, removeLink, removeNeuron, uniqueId, type Doc } from "./ops.ts";
 import { blankOf, type KindSpec } from "./schema.ts";
+import { listPlace } from "./listplace.ts";
 
 const NS = "http://www.w3.org/2000/svg";
 export const KIND_COLOR: Record<string, string> = {
@@ -248,7 +249,7 @@ export class BoardView {
     this.forest = forestOf(ids, linksOf(doc ?? {}));
     this.placed = place(this.forest, this.origins);
     this.empty.hidden = neurons.length > 0;
-    this.empty.textContent = doc ? "Drag a piece here to begin." : "Open a network on the left, or start a new one.";
+    this.empty.replaceChildren(...(doc ? ["Drag a piece here to begin."] : ["Open a network ", ...listPlace(), ", or start a new one."]));
     this.draw();
     if (opened) this.fit();
   }

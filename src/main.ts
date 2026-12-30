@@ -13,6 +13,7 @@ import { DesignView } from "./design.ts";
 import { linksOf, neuronsOf } from "./ops.ts";
 import { RunView } from "./runview.ts";
 import { JobsView } from "./jobsview.ts";
+import { listPlace } from "./listplace.ts";
 import { Stage, describeEvent } from "./stage.ts";
 import { TraceView } from "./traceview.ts";
 import { RunFileEditor, type RunFileKind } from "./runfiles.ts";
@@ -47,6 +48,11 @@ let running = false;
 function status(text: string, error = false): void {
   stateEl.textContent = text;
   stateEl.classList.toggle("error", error);
+}
+
+/** Until something is opened or drawn, a narrow screen leaves the empty stage and its player out. */
+function showSide(): void {
+  document.body.classList.remove("blank");
 }
 
 const design = new DesignView(formEl, {
@@ -202,6 +208,7 @@ const trace = new TraceView(
       status(`playhead at ${t} ms`);
     },
     replay: (events) => {
+      showSide();
       stage.replay(events);
       setTab("design");
     },
@@ -259,6 +266,7 @@ const run = new RunView(
 
 const jobs = new JobsView($("#view-jobs"), {
   show: (net) => {
+    showSide(); // before the stage frames the network: it needs a size to do that
     stageNote.hidden = true;
     stage.show(net);
   },
@@ -294,6 +302,7 @@ async function open(path: string): Promise<void> {
     const file: FileBody = await api.file(path);
     if (keep !== undefined) file.text = keep;
     design.open(file, keep === undefined ? file.text : undefined);
+    showSide();
     mtime = file.mtime;
     filepath.textContent = path;
     filepath.title = file.path;
@@ -593,7 +602,11 @@ async function start(): Promise<void> {
     setTab(wantJobs ? "jobs" : wantBuild ? "build" : "design");
     const asked = params.get("open");
     if (asked && !wantJobs) void open(asked);
-    status(wantJobs ? `ready — ${jobs.count} jobs` : "ready — pick a network on the left");
+    if (wantJobs) status(`ready — ${jobs.count} jobs`);
+    else {
+      status("ready — pick a network ");
+      stateEl.append(...listPlace());
+    }
   } catch (e) {
     status(`the bridge is not answering: ${(e as Error).message}`, true);
   }
