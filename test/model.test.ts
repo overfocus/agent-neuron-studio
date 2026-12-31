@@ -61,6 +61,7 @@ describe("the schema as the studio reads it", () => {
       "env",
       "cwd",
       "cost",
+      "claims",
       "effect",
       "each",
       "gather",
@@ -71,6 +72,9 @@ describe("the schema as the studio reads it", () => {
     // agent-neuron v0.13 and v0.14: a run neuron may gather its targets' answers, and be counted.
     expect(pick(run.fields, "gather")!.type).toBe("boolean");
     expect(pick(run.fields, "count")!.type).toBe("integer");
+    // agent-neuron decision 0047: a run neuron's say on what a call used may be believed.
+    expect(pick(run.fields, "claims")!.type).toBe("boolean");
+    expect(pick(run.fields, "claims")!.const).toBe(true);
     expect(pick(run.fields, "run")!.required).toBe(true);
     expect(pick(run.fields, "run")!.type).toBe("string-list");
     expect(pick(run.fields, "at")!.type).toBe("number-triple");
