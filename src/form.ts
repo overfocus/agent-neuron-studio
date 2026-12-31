@@ -119,6 +119,23 @@ function control(spec: FieldSpec, obj: Doc, at: NPath, hooks: FormHooks): HTMLEl
       box.oninput = () => write(box.value);
       return box;
     }
+    case "string-or-object": {
+      // Which of the two it is comes from the value; the switch starts the other one empty.
+      const wrap = document.createElement("div");
+      wrap.className = "either";
+      const isObject = !!value && typeof value === "object" && !Array.isArray(value);
+      const form = document.createElement("select");
+      form.title = `the form ${spec.key} takes`;
+      form.append(new Option("text", "string"), new Option(shape(spec), "object"));
+      form.value = isObject ? "object" : "string";
+      form.onchange = () => {
+        const required = (spec.fields ?? []).filter((f) => f.required);
+        write(form.value === "object" ? Object.fromEntries(required.map((f) => [f.key, emptyValue(f)])) : "");
+        hooks.onStructure();
+      };
+      wrap.append(form, control({ ...spec, type: isObject ? "object" : "string" }, obj, at, hooks));
+      return wrap;
+    }
     case "string": {
       const box = document.createElement("input");
       box.type = "text";
@@ -268,10 +285,17 @@ function typeName(spec: FieldSpec): string {
     case "units":
       return `{ ${spec.member?.type ?? "number"} }`;
     case "object":
-      return `{ ${(spec.fields ?? []).map((f) => f.key).join(", ")} }`;
+      return shape(spec);
+    case "string-or-object":
+      return `text or ${shape(spec)}`;
     default:
       return spec.type;
   }
+}
+
+/** An object field's keys, as the form names its shape. */
+function shape(spec: FieldSpec): string {
+  return `{ ${(spec.fields ?? []).map((f) => f.key).join(", ")} }`;
 }
 
 /** A field reads as suspect while its own constraint is broken (the engine has the last word). */

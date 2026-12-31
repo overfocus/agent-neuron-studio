@@ -161,6 +161,8 @@ h2 { font-family: var(--pixel); font-weight: 500; font-size: 13px; text-transfor
 .triple { display: flex; gap: 6px; }
 .triple input { width: 8ch; }
 .nested { border-left: 2px solid var(--border); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 10px; }
+.either { display: flex; flex-direction: column; gap: 6px; }
+.either > select { align-self: flex-start; }
 .units { display: flex; flex-direction: column; gap: 6px; }
 .unit { display: flex; align-items: center; gap: 8px; }
 .unit span { font-family: var(--mono); font-size: 12.5px; min-width: 12ch; }

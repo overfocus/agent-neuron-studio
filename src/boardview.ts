@@ -534,6 +534,13 @@ export class BoardView {
 function detail(entry: Doc, kind: string): { text: string; missing: boolean } {
   const value = entry[kind];
   if (kind === "source" || kind === "human") return { text: String(entry.description ?? ""), missing: false };
+  // A composed piece may be a team rather than a file (decision 0049).
+  if (kind === "network" && value && typeof value === "object") {
+    const team = value as Doc;
+    const helpers = String(team.helpers ?? "").trim();
+    if (!helpers) return { text: "needs a list of helpers", missing: true };
+    return { text: `a team of at most ${team.most} from ${helpers}`, missing: false };
+  }
   const text = Array.isArray(value) ? value.join(" ") : String(value ?? "");
   if (text.trim()) return { text, missing: false };
   return { text: kind === "http" ? "needs an address" : kind === "network" || kind === "neuron" ? "needs a file" : "needs a command", missing: true };
