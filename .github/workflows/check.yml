@@ -15,5 +15,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # The tests read agent-neuron's schemas from the sibling checkout, as the
+      # README lays it out. Its default branch: ENGINE is a record, not a pin.
+      - run: git clone --depth 1 https://github.com/overfocus/agent-neuron ../agent-neuron
       - run: npm ci
       - run: npm run check
