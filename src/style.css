@@ -161,6 +161,8 @@ h2 { font-family: var(--pixel); font-weight: 500; font-size: 13px; text-transfor
 .triple { display: flex; gap: 6px; }
 .triple input { width: 8ch; }
 .nested { border-left: 2px solid var(--border); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 10px; }
+.either { display: flex; flex-direction: column; gap: 6px; }
+.either > select { align-self: flex-start; }
 .units { display: flex; flex-direction: column; gap: 6px; }
 .unit { display: flex; align-items: center; gap: 8px; }
 .unit span { font-family: var(--mono); font-size: 12.5px; min-width: 12ch; }
@@ -261,6 +263,8 @@ body.at-desk #middle, body.at-desk #side { display: none; }
 
 [hidden] { display: none !important; }
 
+.narrow-only { display: none; }
+
 @media (max-width: 1100px) {
   main { grid-template-columns: 200px minmax(320px, 1fr) minmax(300px, 1fr); }
   #side { min-width: 0; }
@@ -276,6 +280,16 @@ body.at-desk #middle, body.at-desk #side { display: none; }
   body.at-desk #middle, body.at-desk #side { display: flex; }
   body.at-desk #view-desk { grid-column: 1; }
   .grid2 { grid-template-columns: 1fr; }
+  .wide-only { display: none; }
+  .narrow-only { display: inline; }
+  /* Nothing opened or drawn yet: no empty stage, no player with nothing to play.
+     After the at-desk rule, which it has to beat. */
+  body.blank #side { display: none; }
+}
+/* A phone: all six tabs fit. */
+@media (max-width: 480px) {
+  #tabs { gap: 0; padding: 0 4px; }
+  #tabs button { padding: 8px clamp(4px, 1.8vw, 14px); letter-spacing: 0.04em; }
 }
 
 /* -- The diff against the saved file ------------------------------------------ */

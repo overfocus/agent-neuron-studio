@@ -16,7 +16,8 @@ export type FieldType =
   | "string-list"
   | "number-triple"
   | "units"
-  | "object";
+  | "object"
+  | "string-or-object";
 
 export interface FieldSpec {
   key: string;
@@ -28,7 +29,7 @@ export interface FieldSpec {
   min?: number;
   max?: number;
   pattern?: string;
-  /** `object`: its own fields, in schema order. */
+  /** `object`, and the object form of `string-or-object`: its own fields, in schema order. */
   fields?: FieldSpec[];
   /** `units`: the number every member must be. */
   member?: { type: "integer" | "number"; min?: number; max?: number };
@@ -84,9 +85,24 @@ function typeOf(node: Schema): FieldType | null {
   return null;
 }
 
+/** A `oneOf` of one plain string and one object: `network` is a file, or a team (decision 0049). */
+function eitherOf(root: Schema, node: Schema): { string: Schema; object: Schema } | null {
+  if (!Array.isArray(node.oneOf) || node.oneOf.length !== 2) return null;
+  const parts: Schema[] = node.oneOf.map((part: Schema) => resolve(root, part));
+  const string = parts.find((p) => p.type === "string");
+  const object = parts.find((p) => p.type === "object" && p.properties);
+  return string && object ? { string, object } : null;
+}
+
 function fieldOf(key: string, root: Schema, node: Schema | undefined, required: boolean): FieldSpec | null {
-  const r = resolve(root, node);
+  let r = resolve(root, node);
   let type = typeOf(r);
+  const either = type ? null : eitherOf(root, r);
+  if (either) {
+    // The string's own constraints, the object's fields, the property's prose.
+    r = { ...either.string, description: r.description, properties: either.object.properties, required: either.object.required };
+    type = "string-or-object";
+  }
   // A description is prose wherever it sits, whatever the schema's length cap.
   if (key === "description" && type === "string") type = "multiline";
   if (!type) return null;
@@ -97,7 +113,7 @@ function fieldOf(key: string, root: Schema, node: Schema | undefined, required: 
   if (typeof r.exclusiveMinimum === "number") spec.min = r.exclusiveMinimum;
   if (typeof r.pattern === "string") spec.pattern = r.pattern;
   if (r.const !== undefined) spec.const = r.const;
-  if (type === "object") {
+  if (type === "object" || type === "string-or-object") {
     const req: string[] = Array.isArray(r.required) ? r.required : [];
     spec.fields = Object.entries<Schema>(r.properties ?? {})
       .map(([k, v]) => fieldOf(k, root, v, req.includes(k)))
@@ -192,6 +208,7 @@ export function emptyValue(field: FieldSpec): unknown {
       return field.min ?? 0;
     case "string":
     case "multiline":
+    case "string-or-object":
       return "";
     case "string-list":
       return [];
@@ -232,6 +249,9 @@ export function fits(field: FieldSpec, value: unknown): boolean {
     case "units":
       return typeof value === "object" && !Array.isArray(value) && Object.values(value as object).every((v) => typeof v === "number");
     case "object":
+      return typeof value === "object" && !Array.isArray(value);
+    case "string-or-object":
+      if (typeof value === "string") return !field.pattern || new RegExp(field.pattern).test(value);
       return typeof value === "object" && !Array.isArray(value);
     default:
       return true;

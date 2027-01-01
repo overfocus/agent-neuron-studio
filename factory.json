@@ -1,0 +1,7 @@
+{
+  "page": {
+    "start": "npm run dev -- --port 4100 --strictPort",
+    "url": "http://localhost:4100",
+    "look": ["/", "/?view=build&open=engine:spec/examples/alerts.network.json"]
+  }
+}
